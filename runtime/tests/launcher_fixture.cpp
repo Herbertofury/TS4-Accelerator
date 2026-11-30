@@ -19,8 +19,11 @@ namespace {
 #define CHECK(condition) do { if (!(condition)) throw std::runtime_error(#condition); } while (false)
 constexpr char kOriginalConfig[] = "Priority 500\nPackedFile *.package\n";
 constexpr char kGeneratedConfig[] =
-    "Priority 500\nPackedFile __TS4Accel/P0000000500/00000000_shard.package\n";
-constexpr wchar_t kGeneratedRelative[] = L"__TS4Accel/P0000000500/00000000_shard.package";
+    "Priority 500\r\nPackedFile __TS4Accel/P0000000500/00000000_shard.package\r\n";
+// Resource.cfg uses forward slashes, but a filesystem path beneath the
+// launcher's verbatim canonical root must use native Windows separators.
+// ClassifyRedirectPath intentionally declines verbatim paths containing '/'.
+constexpr wchar_t kGeneratedRelative[] = L"__TS4Accel\\P0000000500\\00000000_shard.package";
 constexpr char kUnrelated[] = "Original unrelated fixture file.\n";
 
 class Handle {
