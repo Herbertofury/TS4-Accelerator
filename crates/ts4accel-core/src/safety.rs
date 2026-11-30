@@ -172,7 +172,7 @@ fn validate_windows_component(component: &std::ffi::OsStr) -> Result<()> {
         || matches!(units.last(), Some(0x20 | 0x2e))
         || units.iter().any(|unit| {
             *unit < 32
-                || [b'<', b'>', b':', b'"', b'|', b'?', b'*', b'/']
+                || b"<>:\"|?*/"
                     .iter()
                     .any(|invalid| *unit == u16::from(*invalid))
         });
