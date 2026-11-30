@@ -2,14 +2,19 @@ name: Windows CI
 
 on:
   push:
+    branches-ignore:
+      - 'release/draft-*'
+    tags:
+      - '**'
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-ci-${{ github.workflow }}-${{ github.ref }}
+  group: native-ci-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -17,6 +22,9 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
+      - name: Preserve Git source bytes in the disposable runner
+        shell: pwsh
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Install pinned Rust
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca

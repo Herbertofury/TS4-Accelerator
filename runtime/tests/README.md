@@ -3,7 +3,8 @@
 Run the Windows release configuration used for the distributable:
 
 ```powershell
-cmake -S runtime -B build/runtime -A x64
+cargo build --locked --release --workspace
+cmake -S runtime -B build/runtime -A x64 -DTS4ACCEL_CLI="$((Get-Location).Path)/target/release/ts4accel.exe"
 cmake --build build/runtime --config Release
 ctest --test-dir build/runtime -C Release --output-on-failure
 ```
@@ -42,6 +43,31 @@ numeric version, full version text and prerelease flag against Cargo's workspace
 version. CMake derives the resource and test expectations from that single
 manifest, including reconfiguration when it changes.
 
+## Actual Rust launcher fixture
+
+`actual_rust_launcher` invokes the built Rust CLI with `launch --full-hash` and
+an original test executable named `TS4_x64.exe`, an original test companion
+named `Simulation_x64.dll`, and the repository's synthetic DBPF corpus. The
+fixture checks the real suspended process, verified remote-loader address,
+remote DLL load, session-specific readiness, final source proof, and resume
+path. After resume, the host requires a loaded runtime and the matching ready
+marker before inspecting content, then verifies the generated Resource.cfg,
+package enumeration, ordinary and mapped reads, write denial, and unrelated
+file passthrough. The unhooked parent verifies source bytes after exit.
+
+The parent assigns the CLI to an owned kill-on-close Windows job before allowing
+it to run; the launched fixture inherits that job. Named events hold the host
+alive while the parent obtains a process handle, checks job membership, releases
+it, and verifies its exit. Failure cleanup checks that the job has no active
+processes. A failed launcher leaves its exact output and fixture directory for
+diagnosis and is a failing test, including if the required system loader is not
+yet mapped in a freshly suspended process.
+
+`scripts/build.ps1` always supplies `TS4ACCEL_CLI`, making this a required gate in
+the complete Windows pipeline. An explicitly supplied missing CLI fails CMake
+configuration. A standalone DLL-only configure may omit the parameter; CMake
+then clearly reports that launcher coverage is not configured.
+
 ## Error-state contract
 
 Every detour constructs `LastErrorState` before allocating path/conversion
@@ -59,7 +85,8 @@ success-error values on Windows.
 
 ## Proof boundary
 
-Passing these tests proves bounded hook behavior in a synthetic Windows host.
+Passing these tests proves bounded hook behavior and, when the actual launcher
+fixture is configured and passes, the launch protocol in a synthetic Windows host.
 It does not prove the Rust launcher's remote injection into Sims, current-game
 compatibility, actual mod conflict winners, save/restart behavior, external
 modding-tool interoperability, reparse-point race safety, or faster game loading.

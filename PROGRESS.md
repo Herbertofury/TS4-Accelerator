@@ -1,3 +1,26 @@
+# Progress — 0.7.1-dev.1
+
+Last reconciled: 2026-11-30.
+
+- [x] Recover and verify the complete 103-file Cargo 0.7.0 source lineage.
+- [x] Require complete source/configuration freshness checks and guarded publication with rollback.
+- [x] Preserve Win32 last-error and original file-request semantics; retain benchmark diagnostics.
+- [x] Add equivalent allocation-free ASCII path ordering and record paired microbenchmark results.
+- [x] Add bounded read-only actual-binary PE reporting without private hook assumptions.
+- [x] Pass the first native Windows Rust/MSVC/actual-DLL/package checkpoint ([run](https://github.com/Herbertofury/TS4-Accelerator/actions/runs/46475005691)).
+- [x] Perform the four mandated optimization assessments with explicit applicability and no unsafe cuts.
+- [ ] Complete the additional actual Rust-launcher synthetic integration gate and all final candidate checks.
+- [ ] Verify the final unpublished draft's exact source/binary assets and readback.
+- [ ] Obtain the actual current game binary pair and working Windows game-test environment.
+- [ ] Complete current-game conflicts/scripts/tools/save/restart/data/performance acceptance.
+- [ ] Public release: blocked until those exact-build game gates pass.
+
+Detailed evidence is in VALIDATION.md, SOURCE_RECOVERY_STATUS.md and docs/evidence/optimization-review.md. GitHub source checkpoints are durable. The automatic approval review rejected the separate Drive source-archive upload because that upload/destination was not explicitly authorized; no upload retry or indirect workaround was attempted.
+
+## Historical progress
+
+The original checklist follows for lineage. Its checked implementation items are not current-game acceptance claims for this build.
+
 > **2026-10-11 recovery development candidate:** the exact v8.4 source was recovered and hardened. See [recovery report](docs/RECOVERY_VALIDATION_2026_10_11.md), [Rust/offline validation](docs/OFFLINE_VALIDATION_2026-10-11.md), [runtime audit](docs/RUNTIME_AUDIT_2026_10_11.md), and [unattended benchmark integration](docs/UNATTENDED_BENCHMARK.md). This is source/test evidence, not a native Windows or Sims 4 release. Historical statements below describe their original checkpoints.
 
 # TS4 Accelerator v8.4 Progress

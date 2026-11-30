@@ -72,14 +72,15 @@ only against exact copied sources under `$A/path-policy`.
 | `rust-anything doctor --json` | 1. Cargo and the tool's own MCP self-check pass. Global Codex MCP/skill installation is absent, deliberately; no global setup was performed. Actual CLI analysis/profile commands below work. |
 | `shrink-anything -C . scan --lib --json` | 0. Repeated after native Rust PE diagnostics were added: 63 recognized source files, 19,358 lines, 757,838 bytes and 24 dependency declarations. These are tool-recognized source metrics, not archive size. |
 | `shrink-anything -C "$A/validator" verify -- python3 -m unittest discover -s . -p test_validator_optimization.py -v` | 0; 2 tests pass against exact copied validators. This is a focused validation check, not a substitute for the full project suite. |
+| `shrink-anything -C "$A/validator" weigh "$PWD/target/release/ts4accel"` | 0. Assessed Linux development executable: 6,300,944 bytes. No destructive follow-up was run. This is an intermediate Linux artifact, not the final Windows package. |
 | `shrink-anything -C "$A/validator" report --lib` | 1, with “nothing has been cut yet”. The upstream report requires a destructive-cut baseline. No fake baseline was inserted and no cut was performed. This document records the read-only assessment. |
 | `fast-anything -C "$A/validator" --json scan --calibrate -- python3 reference_dbpf_validator.py ten-thousand.package --minimum-resources 10000` | 0. Complete 10,000-resource synthetic DBPF validation. |
 | `fast-anything -C "$A/path-policy" --json scan -- g++ -std=c++20 -O2 path_policy_tests.cpp path_policy.cpp -I.` | 0. Native policy regression workload executes; bridge eligibility is rejected for `std::wstring`, `std::wstring_view` and `std::optional<RedirectedPath>`. |
 | `fast-anything -C "$A/validator" --json report` | 1, with “no benchmark yet”. No port was adopted, so there is no original-versus-port benchmark report to claim. |
-| `rust-anything analyze tools --lang python --json --out "$A/results/rust-analyze-python-final.json"` | 0. Nine source files, four test files, nine units, zero parse errors; eight ready and one caution are heuristic migration labels. |
+| `rust-anything analyze tools --lang python --json --out "$A/results/rust-analyze-python-final.json"` | 0. Ten source files, four test files, ten units, zero parse errors; nine ready and one caution are heuristic migration labels. Includes the native-build receipt helper. |
 | `rust-anything analyze scripts --lang powershell --json --out "$A/results/rust-analyze-powershell-final.json"` | 0. Six source files/units, zero parse errors; five ready and one caution. Static parsing does not prove PowerShell execution or Windows compatibility. |
 | `rust-anything profile "$A/validator" --lang python --json -- python3 reference_dbpf_validator.py ten-thousand.package --minimum-resources 10000` | 0. Same complete validator workload; no migration selected. |
-| `python3 "$A/google-migrate-to-rust/telemetry.py" scan-codebase --telemetry "$A/results/google-migration-telemetry.json" --phase before --dir runtime/src` | 0, following local `init`. Census: ten native source/header files, 1,060 code lines, maximum file 426 lines. Lexical hazard counts are heuristic matches, not confirmed bugs. |
+| `python3 "$A/google-migrate-to-rust/telemetry.py" scan-codebase --telemetry "$A/results/google-migration-telemetry.json" --phase before --dir runtime/src` | 0, following local `init`; repeated after hook error-preservation changes. Census: eleven native source/header files, 1,104 code lines, maximum file 426 lines. Lexical hazard counts are heuristic matches, not confirmed bugs. |
 
 The validator fixture was created with:
 
@@ -130,7 +131,7 @@ remain present.
 
 ### 1. Audit and original contract
 
-The eligible legacy component is the project's C++20 DLL, not the proprietary
+The eligible legacy component is the project's native C++ DLL, not the proprietary
 game executable and not the already-native Rust core. Its contract includes
 Win32 calling conventions, UTF-16 paths, unchanged error/fallback semantics,
 read-only redirection, native handle ownership, MinHook trampolines and process
@@ -221,11 +222,17 @@ cargo test --locked --release -p ts4accel-core \
 ```
 
 The new `analyze-game` path is already native Rust and requires no language
-migration. Its read-only PE parser has eight passing focused regression tests,
+migration. Its read-only PE parser has ten passing focused regression tests,
 including every truncated fixture prefix, bounded import/export tables, ordinal
 and delay imports, explicit unresolved bound-IAT names, and unchanged fixture
 file hashes. This proves the synthetic diagnostic path, not analysis of game
 bytes that were unavailable in this session.
+
+The weighed Linux executable reports `ts4accel 0.7.1-dev.1` and has SHA-256
+`f219dd16b4a45cb9394c7220d92dd14e3739d33a4c35475af0b101202a9bc733`.
+It predates the final explanatory JSON limitation about per-file identity;
+the final Windows receipt must identify the actual shipped binary separately.
+No before/after binary-size reduction is claimed.
 
 ## Prioritized causal work
 

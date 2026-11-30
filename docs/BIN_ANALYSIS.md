@@ -1,5 +1,28 @@
 # Local TS4 Bin Inspection Notes
 
+## Current checkpoint — 30 November 2026
+
+The recovered 0.7.0 source is now being developed as **0.7.1-dev.1**. The July
+inspection below remains historical: its hashes, versions and imports do not
+identify the user's current installation or qualify this development build.
+No vendor game bytes were freshly retrieved or rehashed in this checkpoint.
+
+The current read-only command is:
+
+```powershell
+.\out\ts4accel.exe analyze-game --game '<full path to TS4_x64.exe or TS4_x64_fpb.exe>'
+```
+
+It inspects the selected EXE and exact same-directory Simulation companion,
+reporting SHA-256, PE metadata and declared normal/delay imports and exports.
+It does not execute game code, unpack protected content, infer private ABI/hook
+compatibility or prove loading speed. Use stable authorized inputs; observe the
+report's completeness/concurrency limitations. Real-game launch, conflict,
+save/restart, protected-data and performance acceptance remain open before public
+compiled release. Vendor binaries are not redistributed.
+
+## Historical inspection — 10 July 2026
+
 These notes were produced from the user-supplied `Bin.7z` on 2026-07-10. The repository intentionally does **not** redistribute any EA executable, DLL, shader binary, or other game asset.
 
 ## Exact inspected build
@@ -17,7 +40,7 @@ The executable PE timestamp observed during inspection was 2026-06-18. Hashes ar
 
 ## Relevant static imports
 
-The current `Simulation_x64.dll` imports the file APIs that matter to the physical-shadow runtime, including:
+The historically inspected `Simulation_x64.dll` imported the file APIs relevant to the physical-shadow runtime, including:
 
 - `CreateFileW`
 - `CreateFileA`
@@ -34,8 +57,8 @@ The current `Simulation_x64.dll` imports the file APIs that matter to the physic
 
 1. Added exact executable plus matching Simulation DLL fingerprints for standard and FPB builds.
 2. Added mixed/partial-update rejection. A known executable paired with the wrong Simulation DLL aborts before preparation or injection.
-3. Added a safe unknown-build profile. Unknown builds remain eligible only for the verified physical-shadow redirect; internal resource-manager adapters remain disabled.
-4. Added `CreateFileA` interception because the current Simulation DLL imports it.
+3. Added an unknown-build profile restricted to the physical-shadow path; internal resource-manager adapters remain disabled. Eligibility is not current-game qualification.
+4. Added `CreateFileA` interception because that inspected Simulation DLL imported it.
 5. Added the game-build profile to the injected runtime environment and per-launch runtime status.
 6. Added session-specific ready/failure files so a stale status from an older process cannot authorize a new launch.
 7. Added an OS-held game lease so a second launch or rebuild cannot mutate the workspace while accelerated TS4 is active.

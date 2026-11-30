@@ -1,8 +1,16 @@
 # TS4 Accelerator — Codex Master Execution Contract
 
-Last reconciled: 2026-10-06
-Recovered baseline: V8 source / Cargo 0.3.0
-Known later lineage evidence: v8-v0.3.4 source archive hash only; matching archive not recovered
+Last reconciled: 2026-11-30
+Recovered baseline: complete independently verified Cargo 0.7.0 (103 files); current development revision 0.7.1-dev.1.
+The historical 0.3.4 archive remains unrecovered. See SOURCE_RECOVERY_STATUS.md for the later complete source and exact hashes.
+
+## Current evidence checkpoint
+
+The first Windows Rust/MSVC/actual-DLL/packaging pass is [run 46475005691](https://github.com/Herbertofury/TS4-Accelerator/actions/runs/46475005691) for branch head 51130c6b67cce0cc875d0f51d9a6d1b02f94f968. The additional true suspended-launch synthetic fixture and final draft verification remain active. Existing game-specific criteria below are unchanged; no current-game gate is inferred from synthetic checks.
+
+The following tasks have concrete source/offline/native evidence: complete later source recovery and version lineage (T001/T002), preserved historical docs (T005), Windows Rust/native builds (T006/T007), independent DBPF/ordering/cache/publication tests (T014–T017, T019–T021), and optimization assessments (T062). Their original task wording remains for history; where it requires the real game, that portion remains open. T003/T004/T059/T061 must be reconciled again against the exact final artifacts. See VALIDATION.md for counts and scope.
+
+BLOCKED: actual current game bytes and live Windows game executor are unavailable. NEXT: inspect the real executable/Simulation pair with analyze-game, then run T060 and the protected-data/performance matrix on the exact artifact. Public release G010 remains unchecked. The separate Drive source checkpoint upload was rejected by automatic approval review pending explicit upload/destination authorization; GitHub progress is preserved.
 
 ## Objective
 

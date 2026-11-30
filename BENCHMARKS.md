@@ -1,3 +1,15 @@
+# Current development measurement — 2026-11-30
+
+The equivalent path-order microbenchmark sorts the same deterministic 50,000 paths with baseline and candidate comparators, alternates AB/BA order for 12 pairs and checks the complete sorted vector every time. Median baseline: **95.74675 ms**. Median candidate: **28.38975 ms**. Ratio of medians: **3.373×**; median paired ratio: **3.327×**. One baseline sample was 236.447 ms; raw samples and ranges are retained in the optimization review. Twelve samples do not support reliable p95/p99 claims.
+
+This is a Linux release-mode sorting-step result, not a Sims 4 startup, mod-loading or FPS result. It removes comparator allocations without introducing an O(n) normalized-key cache; Unicode paths retain the reference fallback. It does not measure total scan, hashing, I/O or game cost.
+
+The new mandatory publication/resume inventory checks add work proportional to source count; full-hash/portable paths can reread contents. Historical journal-only timing does not apply. Current whole-game performance remains unmeasured until equivalent workloads can run on an accessible game host. See docs/evidence/optimization-review.md and VALIDATION.md.
+
+## Historical benchmarks and retained game protocol
+
+The following observations belong to their original checkpoint. Keep their original environment/scope when quoting them.
+
 # Benchmarks
 
 ## v8.4 proof requirement

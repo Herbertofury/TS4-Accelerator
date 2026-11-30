@@ -1,0 +1,183 @@
+name: Draft development release
+
+on:
+  push:
+    branches:
+      - release/draft-0.7.1-dev.1
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: draft-release-v0.7.1-dev.1
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/release/draft-0.7.1-dev.1'
+    uses: ./.github/workflows/windows-ci.yml
+
+  draft:
+    needs: validate
+    if: github.ref == 'refs/heads/release/draft-0.7.1-dev.1' && needs.validate.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      RELEASE_VERSION: 0.7.1-dev.1
+      RELEASE_TAG: v0.7.1-dev.1
+      ASSET_DIR: .work/draft-release/assets
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Download the Windows ZIP from this validation run only
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ts4-accelerator-windows-x64
+          path: .work/draft-release/incoming
+          digest-mismatch: error
+      - name: Verify build identity and assemble exact-commit source assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/release/draft-$RELEASE_VERSION"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir -p "$ASSET_DIR"
+          mv .work/draft-release/incoming/ts4-accelerator-windows-x64.zip \
+            "$ASSET_DIR/ts4-accelerator-$RELEASE_VERSION-windows-x64.zip"
+          git archive --format=zip \
+            --prefix="ts4-accelerator-$RELEASE_VERSION-source/" \
+            --output="$ASSET_DIR/ts4-accelerator-$RELEASE_VERSION-source.zip" "$GITHUB_SHA"
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path, PurePosixPath
+          import re
+          import stat
+          import subprocess
+          import tomllib
+          import zipfile
+
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+
+          def digest(stream):
+              value = hashlib.sha256()
+              for block in iter(lambda: stream.read(1024 * 1024), b''):
+                  value.update(block)
+              return value.hexdigest()
+
+          def archive_hashes(archive, prefix=''):
+              result, seen = {}, set()
+              for info in archive.infolist():
+                  name = info.filename
+                  path = PurePosixPath(name)
+                  require(name.startswith(prefix) and not path.is_absolute()
+                          and '\\' not in name and ':' not in name
+                          and not any(part in ('.', '..') for part in path.parts)
+                          and not stat.S_ISLNK(info.external_attr >> 16), 'Unsafe ZIP member: ' + name)
+                  require(name not in seen, 'Duplicate ZIP member: ' + name)
+                  seen.add(name)
+                  if not info.is_dir():
+                      with archive.open(info) as stream:
+                          result[name[len(prefix):]] = digest(stream)
+              return result
+
+          def manifest(data):
+              result = {}
+              for line in data.decode('utf-8').splitlines():
+                  match = re.fullmatch(r'([0-9a-f]{64})  (.+)', line)
+                  require(match is not None, 'Malformed SHA256SUMS record')
+                  value, name = match.groups()
+                  require(name not in result, 'Duplicate SHA256SUMS path: ' + name)
+                  result[name] = value
+              require(bool(result), 'Empty SHA256SUMS manifest')
+              return result
+
+          assets = Path(os.environ['ASSET_DIR'])
+          version, commit = os.environ['RELEASE_VERSION'], os.environ['GITHUB_SHA']
+          require(re.fullmatch(r'[0-9a-f]{40}', commit) is not None, 'Invalid source commit')
+          require(tomllib.loads(Path('Cargo.toml').read_text())['workspace']['package']['version'] == version,
+                  'Draft version does not match Cargo')
+          source_tree = subprocess.check_output(['git', 'rev-parse', commit + '^{tree}'], text=True).strip()
+          windows_name = f'ts4-accelerator-{version}-windows-x64.zip'
+          source_name = f'ts4-accelerator-{version}-source.zip'
+          with zipfile.ZipFile(assets / windows_name) as archive:
+              actual = archive_hashes(archive)
+              expected = manifest(archive.read('SHA256SUMS.txt'))
+              require(expected == {name: value for name, value in actual.items() if name != 'SHA256SUMS.txt'},
+                      'Windows archive SHA256SUMS must cover every file exactly')
+              receipt_bytes = archive.read('out/BUILD-INFO.json')
+              receipt = json.loads(receipt_bytes)
+              require(receipt.get('schema') == 'ts4accel-development-build-v1'
+                      and receipt.get('version') == version
+                      and receipt.get('source_commit') == commit
+                      and receipt.get('source_tree') == source_tree
+                      and receipt.get('source_dirty') is False
+                      and receipt.get('game_qualified') is False
+                      and receipt.get('release_status') == 'development-artifact; public-release-gates-pending',
+                      'Build receipt does not identify this exact unqualified development commit')
+              binaries = ('out/ts4accel.exe', 'out/ts4accel_runtime.dll')
+              require(set(receipt.get('binaries', {})) == set(binaries), 'Unexpected shipping binary set')
+              for name in binaries:
+                  require(receipt['binaries'][name] == {'sha256': actual[name], 'bytes': archive.getinfo(name).file_size},
+                          'Binary does not match build receipt: ' + name)
+              source_manifest = archive.read('out/SOURCE-SHA256SUMS.txt')
+              require(hashlib.sha256(source_manifest).hexdigest() == receipt.get('source_manifest_sha256'),
+                      'Build source manifest hash mismatch')
+          with zipfile.ZipFile(assets / source_name) as archive:
+              require(archive_hashes(archive, f'ts4-accelerator-{version}-source/') == manifest(source_manifest),
+                      'Exact-commit source archive differs from the files used by the Windows build')
+          (assets / 'BUILD-INFO.json').write_bytes(receipt_bytes)
+          (assets / 'SOURCE-SHA256SUMS.txt').write_bytes(source_manifest)
+          lines = []
+          for path in sorted(assets.iterdir()):
+              require(path.is_file() and not path.is_symlink(), 'Unexpected asset path')
+              with path.open('rb') as stream:
+                  lines.append(digest(stream) + '  ' + path.name)
+          require(len(lines) == 4, 'Unexpected draft asset set')
+          (assets / 'SHA256SUMS.txt').write_text('\n'.join(lines) + '\n', encoding='ascii')
+          print('Verified exact source commit, both binaries, every packaged file and source-file hash; game_qualified=false')
+          PY
+          (cd "$ASSET_DIR" && sha256sum --check --strict SHA256SUMS.txt)
+      - name: Create only a new unpublished development draft and verify readback
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Listing must succeed: an API/authentication error is not evidence of absence.
+          gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" > .work/draft-release/releases.json
+          if ! jq -e --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag)] | length == 0' \
+            .work/draft-release/releases.json > /dev/null; then
+            echo 'Release already exists or could not be inspected; refusing to overwrite or promote it.' >&2
+            exit 1
+          fi
+          gh api "repos/$GH_REPO/git/matching-refs/tags/$RELEASE_TAG" > .work/draft-release/tags.json
+          if ! jq -e --arg ref "refs/tags/$RELEASE_TAG" '[.[] | select(.ref == $ref)] | length == 0' \
+            .work/draft-release/tags.json > /dev/null; then
+            echo 'Tag already exists or could not be inspected; refusing to retarget it.' >&2
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" "$ASSET_DIR"/* \
+            --draft --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "TS4 Accelerator $RELEASE_VERSION — development draft" \
+            --notes-file "docs/releases/$RELEASE_VERSION.md"
+          gh release view "$RELEASE_TAG" \
+            --json isDraft,isPrerelease,publishedAt,tagName,targetCommitish \
+            > .work/draft-release/readback.json
+          jq -e --arg tag "$RELEASE_TAG" --arg commit "$GITHUB_SHA" \
+            '.isDraft == true and .isPrerelease == true and .publishedAt == null and .tagName == $tag and .targetCommitish == $commit' \
+            .work/draft-release/readback.json > /dev/null
+          gh release download "$RELEASE_TAG" --dir .work/draft-release/readback
+          for asset in "$ASSET_DIR"/*; do
+            cmp -- "$asset" ".work/draft-release/readback/$(basename "$asset")"
+          done
+          echo 'Created and read back an unpublished development draft. Current-game qualification remains pending.'

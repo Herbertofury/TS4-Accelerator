@@ -1,3 +1,47 @@
+# Validation — 0.7.1-dev.1
+
+Date: 2026-11-30. **Development validation is distinct from current-game qualification.**
+
+## Observed development evidence
+
+The first successful native Windows checkpoint is branch commit `51130c6b67cce0cc875d0f51d9a6d1b02f94f968`, tested through PR merge commit `1a94b45273a09ec08ca75fbf9a63cf866335eaa9` in [Windows CI run 46475005691](https://github.com/Herbertofury/TS4-Accelerator/actions/runs/46475005691). Later artifacts must pass their own exact-commit gates; this earlier pass is not a blanket certificate.
+
+| Gate | Observed evidence |
+| --- | --- |
+| Verified source recovery | All 103 recovered files and complete manifest match; see SOURCE_RECOVERY_STATUS.md. |
+| Linux Rust | 128 tests passed at the first integrated checkpoint; one explicit sorting benchmark is excluded from ordinary tests and was run separately. Formatting and warnings-denied Clippy passed. |
+| Windows Rust | 126 tests passed, with one explicit benchmark ignored; formatting, Clippy and release build passed under pinned Rust 1.100.1. Platform-specific test counts differ intentionally. |
+| Independent DBPF | 10,000-resource fixture, deep package/compact-index checks, 58 differential structural cases and three winner scenarios passed, including on Windows. |
+| Python / PowerShell | Unattended, validator, PresentMon and packaging suites passed in Windows CI. Linux subprocess fixtures and the Windows PowerShell cases run in their respective lanes; platform skips are explicit. |
+| Portable native contracts | Snapshot, policy and redirected-read callback shim checks passed. |
+| MSVC runtime | Release build and all seven initial native CTests passed, including production hooks and actual DLL loading in observe/normalize child fixtures. |
+| Build/package identity | CLI/DLL version agreement and initial build receipt/package gates passed. Additional source-set and exact-configuration checks are part of the continuing candidate. |
+| Full Rust suspended launcher | An additional synthetic launcher gate is being added to cover remote injection; direct DLL loading does not prove this path. |
+| Actual Sims 4 | Not executed. Current vendor binary pair and an accessible game-test host remain unavailable. |
+
+Cargo 1.100.1 reports existing manifest advisories for unused `notify` and `thiserror` declarations. Warnings-denied Clippy succeeds; these declarations were not removed as an artificial shrink operation.
+
+## Current required build command
+
+```powershell
+.\scripts\build.ps1 -Configuration Release
+.\scripts\package-release.ps1 -Name ts4-accelerator-0.7.1-dev.1-windows-x64
+```
+
+The build must check every native exit code and cannot skip formatting, lint, Rust regressions, independent validators, the DBPF matrix, the MSVC build or configured CTests. Packaging verifies exact binary hashes, source identity and the complete bundled file set. The draft workflow reruns both CI lanes, checks source ZIP parity against the native build manifest, and downloads uploaded assets again to verify readback. It cannot publish/promote a release.
+
+## Public release remains blocked
+
+Required evidence still includes current standard/FPB game launch and pre-resume handshake, real mod conflict/script equivalence, Sims 4 Studio and Tray Importer, save/load/restart, protected-data before/after manifests, and repeated comparable cold/warm/incremental performance plus CPU/memory/disk use. Native synthetic hosts do not establish those outcomes.
+
+The launch guard verifies whole inventories/configuration and holds Windows known-file handles; directory namespaces are not atomically frozen. Added guard work changes preparation cost. The historical journal-only timing cannot be reused as evidence for this implementation.
+
+The safety and promotion requirements in AGENTS.md, the accelerator safety skill and docs/CODEX_MASTER_EXECUTION.md remain in force. A public prerelease label is not an exception to missing required game evidence.
+
+## Historical validation record
+
+Everything below belongs to the original recovered checkpoint and retains its original scope. Its "this environment" wording is historical, not a description of the current Windows CI work.
+
 > **2026-10-11 recovery development candidate:** the exact v8.4 source was recovered and hardened. See [recovery report](docs/RECOVERY_VALIDATION_2026_10_11.md), [Rust/offline validation](docs/OFFLINE_VALIDATION_2026-10-11.md), [runtime audit](docs/RUNTIME_AUDIT_2026_10_11.md), and [unattended benchmark integration](docs/UNATTENDED_BENCHMARK.md). This is source/test evidence, not a native Windows or Sims 4 release. Historical statements below describe their original checkpoints.
 
 # Validation v8.4

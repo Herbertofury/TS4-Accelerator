@@ -18,17 +18,19 @@ class ReleaseLayoutTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='ts4 packaging spaces ')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        for directory in ('scripts', 'tools', 'docs'):
+        for directory in ('scripts', 'tools', 'docs', 'wiki'):
             shutil.copytree(SOURCE / directory, self.root / directory,
                             ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
-        for name in ('README.md', 'PROGRESS.md', 'VALIDATION.md', 'BENCHMARKS.md',
+        for name in ('README.md', 'SOURCE_RECOVERY_STATUS.md', 'PROGRESS.md', 'VALIDATION.md', 'BENCHMARKS.md',
                      'CHANGELOG.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'AGENT_FINISH_PROMPT.md'):
             shutil.copyfile(SOURCE / name, self.root / name)
         (self.root / 'out').mkdir()
         for name in ('ts4accel.exe', 'ts4accel_runtime.dll'):
             (self.root / 'out' / name).write_bytes(b'PACKAGING TEST FIXTURE - NOT EXECUTABLE')
         source_manifest = self.root / 'out/SOURCE-SHA256SUMS.txt'
-        source_manifest.write_text('synthetic packaging fixture\n', encoding='utf-8')
+        entries = [hashlib.sha256(path.read_bytes()).hexdigest() + '  ' + path.relative_to(self.root).as_posix()
+                   for path in sorted(self.root.rglob('*')) if path.is_file() and 'out' not in path.relative_to(self.root).parts]
+        source_manifest.write_text('\n'.join(entries) + '\n', encoding='utf-8')
         receipt = {'schema': 'ts4accel-development-build-v1', 'version': '0.0.0-test',
                    'source_commit': '0' * 40, 'game_qualified': False,
                    'source_manifest_sha256': hashlib.sha256(source_manifest.read_bytes()).hexdigest(),
@@ -47,7 +49,14 @@ class ReleaseLayoutTests(unittest.TestCase):
         result = self.package('fixture')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         with zipfile.ZipFile(self.root / 'release/fixture.zip') as archive:
-            names = set(archive.namelist())
+            names = {entry.filename for entry in archive.infolist() if not entry.is_dir()}
+            hashes = archive.read('SHA256SUMS.txt').decode('utf-8').splitlines()
+            for line in hashes:
+                expected, name = line.split('  ', 1)
+                self.assertNotIn('\\', name)
+                self.assertFalse(name.startswith('/'))
+                self.assertEqual(hashlib.sha256(archive.read(name)).hexdigest(), expected)
+            self.assertEqual(len(hashes), len(names - {'SHA256SUMS.txt'}))
         for name in ('out/ts4accel.exe', 'out/ts4accel_runtime.dll', 'scripts/start.ps1',
                      'scripts/benchmark-launch.ps1', 'scripts/safety-audit.ps1',
                      'tools/benchmark_unattended.py', 'docs/UNATTENDED_BENCHMARK.md', 'SHA256SUMS.txt',
@@ -78,6 +87,28 @@ class ReleaseLayoutTests(unittest.TestCase):
         (self.root / 'out/SOURCE-SHA256SUMS.txt').unlink()
         self.assertNotEqual(self.package('missing').returncode, 0)
         self.assertFalse((self.root / 'release/missing').exists())
+
+    def test_changed_bundled_script_is_rejected_before_staging(self):
+        script = self.root / 'scripts/start.ps1'
+        script.write_text(script.read_text() + '\n# Changed after build\n', encoding='utf-8')
+        result = self.package('changed-source')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Bundled source changed since build', result.stdout + result.stderr)
+        self.assertFalse((self.root / 'release/changed-source').exists())
+
+    def test_deleted_bundled_script_is_rejected_before_staging(self):
+        (self.root / 'scripts/start.ps1').unlink()
+        result = self.package('missing-script')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Missing bundled source', result.stdout + result.stderr)
+        self.assertFalse((self.root / 'release/missing-script').exists())
+
+    def test_untracked_bundled_content_is_rejected_before_staging(self):
+        (self.root / 'docs/untracked-note.txt').write_text('Not a build input', encoding='utf-8')
+        result = self.package('extra-content')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Bundled source file set differs from build', result.stdout + result.stderr)
+        self.assertFalse((self.root / 'release/extra-content').exists())
 
 @unittest.skipUnless(PWSH, 'PowerShell is required for native-exit gate execution')
 class NativeExitGateTests(unittest.TestCase):

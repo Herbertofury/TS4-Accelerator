@@ -9,6 +9,16 @@ import subprocess
 
 SCHEMA = "ts4accel-development-build-v1"
 BINARIES = ("out/ts4accel.exe", "out/ts4accel_runtime.dll")
+ROOT_DOCUMENTS = {"README.md", "SOURCE_RECOVERY_STATUS.md", "PROGRESS.md", "VALIDATION.md",
+                  "BENCHMARKS.md", "CHANGELOG.md", "LICENSE", "THIRD_PARTY_NOTICES.md",
+                  "AGENT_FINISH_PROMPT.md"}
+
+
+def bundled_source(name):
+    path = Path(name)
+    return (name in ROOT_DOCUMENTS or path.parts[0] in ("scripts", "docs", "wiki")
+            or (len(path.parts) == 2 and path.parts[0] == "tools"
+                and path.suffix in (".py", ".ps1", ".sh")))
 
 
 def digest(path):
@@ -74,6 +84,43 @@ def verify(root):
             raise ValueError("Build receipt does not match binary: " + name)
     if digest(root / "out/SOURCE-SHA256SUMS.txt") != receipt.get("source_manifest_sha256"):
         raise ValueError("Source manifest hash mismatch")
+    names = set()
+    for line in (root / "out/SOURCE-SHA256SUMS.txt").read_text(encoding="utf-8").splitlines():
+        match = re.fullmatch(r"([0-9a-f]{64})  (.+)", line)
+        if not match:
+            raise ValueError("Malformed source manifest entry")
+        expected, name = match.groups()
+        path = Path(name)
+        if path.is_absolute() or ".." in path.parts or "\\" in name or name in names:
+            raise ValueError("Unsafe or duplicate source manifest path")
+        names.add(name)
+        candidate = root / path
+        # Only genuinely source-only classes (for example crates/) may be
+        # absent from a binary distribution. Shipping helpers are mandatory.
+        if bundled_source(name) and not candidate.is_file():
+            raise ValueError("Missing bundled source: " + name)
+        if candidate.exists() or candidate.is_symlink():
+            if not candidate.is_file() or any(part.is_symlink() for part in (candidate, *candidate.parents)):
+                raise ValueError("Bundled source must be a regular file: " + name)
+            if digest(candidate) != expected:
+                raise ValueError("Bundled source changed since build: " + name)
+    if not names:
+        raise ValueError("Empty source manifest")
+    expected = {name for name in names if bundled_source(name)}
+    observed = {name for name in ROOT_DOCUMENTS if (root / name).is_file()}
+    for directory in ("scripts", "docs", "wiki"):
+        for path in (root / directory).rglob("*"):
+            if path.is_symlink():
+                raise ValueError("Bundled directory contains a link: " + str(path))
+            if path.is_file():
+                observed.add(path.relative_to(root).as_posix())
+    for path in (root / "tools").iterdir():
+        name = path.relative_to(root).as_posix()
+        if path.is_file() and bundled_source(name):
+            observed.add(name)
+    if observed != expected:
+        raise ValueError("Bundled source file set differs from build: "
+                         + repr(sorted(observed.symmetric_difference(expected))))
     return receipt
 
 

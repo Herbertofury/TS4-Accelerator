@@ -52,14 +52,17 @@ try {
     Write-Host "DBPF differential evidence: $DifferentialOutput"
 
     $BuildDir = Join-Path $Root 'runtime/build'
-    Invoke-CheckedNative 'cmake' @('-S', (Join-Path $Root 'runtime'), '-B', $BuildDir, '-A', 'x64')
+    Invoke-CheckedNative 'cmake' @('-S', (Join-Path $Root 'runtime'), '-B', $BuildDir, '-A', 'x64',
+        ('-DTS4ACCEL_CLI=' + (Join-Path $Root 'target/release/ts4accel.exe')))
     Invoke-CheckedNative 'cmake' @('--build', $BuildDir, '--config', $Configuration)
     Invoke-CheckedNative 'ctest' @('--test-dir', $BuildDir, '-C', $Configuration, '--output-on-failure')
 
     Copy-Item (Join-Path $Root 'target/release/ts4accel.exe') $Out -Force
-    $Dll = Get-ChildItem -Path $BuildDir -Recurse -Filter 'ts4accel_runtime.dll' | Select-Object -First 1
-    if (-not $Dll) { throw 'Runtime DLL build completed but ts4accel_runtime.dll was not found.' }
-    Copy-Item $Dll.FullName $Out -Force
+    $Dll = Join-Path (Join-Path $BuildDir $Configuration) 'ts4accel_runtime.dll'
+    if (-not (Test-Path -LiteralPath $Dll -PathType Leaf)) {
+        throw "Runtime DLL missing for the tested configuration: $Dll"
+    }
+    Copy-Item -LiteralPath $Dll -Destination $Out -Force
     Invoke-CheckedNative 'python' @('tools/build_receipt.py', '--root', $Root)
     $Receipt = Get-Content (Join-Path $Out 'BUILD-INFO.json') -Raw | ConvertFrom-Json
     $RuntimeVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $Out 'ts4accel_runtime.dll')).ProductVersion
