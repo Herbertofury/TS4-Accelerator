@@ -471,7 +471,7 @@ fn inspect(path: &Path) -> Result<Value> {
 }
 
 /// Inspect the selected game and its exact standard/FPB companion without loading either.
-/// Returns an error for missing, malformed, unsupported or concurrently changing input.
+/// Returns an error for missing, malformed or unsupported input and observed file changes.
 /// Public names and identities are reported; executable bytes and private hook offsets are not.
 pub fn run(game: &Path) -> Result<Value> {
     let name = game
@@ -496,6 +496,7 @@ pub fn run(game: &Path) -> Result<Value> {
         "limitations": [
             "Declared imports are not a runtime API trace; dynamically resolved or unpacked imports are not observed.",
             "Public export names do not establish private function signatures, hook offsets or replacement compatibility.",
+            "File identities are individual observations, not an atomic installation snapshot; inspect a stable installation or copy. Non-Windows change checks compare length and modification time.",
             "A successful static report does not prove loading speed, mod parity, native Windows launch or game stability."
         ],
         "executable": inspect(game).context("inspect selected game executable")?,
@@ -669,6 +670,18 @@ mod tests {
     }
 
     #[test]
+    fn unbound_iat_fallback_and_ordinal_only_exports_remain_complete() -> Result<()> {
+        let mut bytes = fixture();
+        put32(&mut bytes, 0x200, 0);
+        put32(&mut bytes, 0x368, 0x1600);
+        let report = parse(bytes)?;
+        assert_eq!(report["imports"][0]["symbols"][0]["name"], "CreateFileW");
+        assert_eq!(report["complete_declared_import_symbols"], true);
+        assert_eq!(report["exports"]["ordinal_only"][0]["ordinal"], 102);
+        Ok(())
+    }
+
+    #[test]
     fn handles_delay_imports_and_rejects_unrepresentable_legacy_va() -> Result<()> {
         let mut bytes = fixture();
         put32(&mut bytes, 0x170, 0x1200);
@@ -703,6 +716,22 @@ mod tests {
         assert_eq!(report["simulation"]["size_bytes"], bytes.len());
         assert_eq!(std::fs::read(exe)?, bytes);
         assert_eq!(std::fs::read(dll)?, bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn fpb_requires_its_exact_companion_and_declines_other_executables() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let exe = temp.path().join("TS4_x64_fpb.exe");
+        let bytes = fixture();
+        std::fs::write(&exe, &bytes)?;
+        std::fs::write(temp.path().join("Simulation_x64.dll"), &bytes)?;
+        assert!(run(&exe).is_err());
+        let companion = temp.path().join("Simulation_x64_fpb.dll");
+        std::fs::write(&companion, &bytes)?;
+        let report = run(&exe)?;
+        assert_eq!(report["simulation"]["file_name"], "Simulation_x64_fpb.dll");
+        assert!(run(&temp.path().join("unrelated.exe")).is_err());
         Ok(())
     }
 }

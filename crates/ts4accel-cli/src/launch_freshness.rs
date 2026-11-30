@@ -212,27 +212,26 @@ impl LaunchFreshness {
     #[cfg(any(windows, test))]
     pub fn verify_before_resume(self) -> Result<VerifiedLaunch> {
         let count = self.sources.verify_unchanged()?;
+        let mut journal_diagnostic = None;
         let clean_checkpoint = if let Some((path, fence)) = self.journal_fence {
             match verify_journal_fence(fence) {
                 Ok(JournalFenceResult::Clean {
                     fence,
                     records_scanned,
                 }) => {
-                    println!(
-                        "Final NTFS journal fence passed ({records_scanned} records examined)"
-                    );
+                    journal_diagnostic = Some(JournalDiagnostic::Clean(records_scanned));
                     Some((path, fence))
                 }
                 Ok(JournalFenceResult::Dirty(reason)) => {
                     bail!("final NTFS fence detected a Mods change; refusing accelerated resume: {reason}")
                 }
                 Ok(JournalFenceResult::Unsupported(reason)) => {
-                    eprintln!("NTFS fence unavailable; repeating the mandatory whole-inventory check: {reason}");
+                    journal_diagnostic = Some(JournalDiagnostic::Unavailable(reason));
                     self.sources.verify_unchanged()?;
                     None
                 }
                 Err(error) => {
-                    eprintln!("NTFS fence failed; repeating the mandatory whole-inventory check: {error:#}");
+                    journal_diagnostic = Some(JournalDiagnostic::Failed(error));
                     self.sources.verify_unchanged()?;
                     None
                 }
@@ -240,12 +239,11 @@ impl LaunchFreshness {
         } else {
             None
         };
-        println!(
-            "Final suspended-process inventory and Resource.cfg check passed ({count} packages)"
-        );
         Ok(VerifiedLaunch {
             _sources: self.sources,
             clean_checkpoint,
+            package_count: count,
+            journal_diagnostic,
         })
     }
 }
@@ -255,16 +253,44 @@ pub struct VerifiedLaunch {
     // Retain source/configuration leases until after ResumeThread succeeds.
     _sources: SourceFreshness,
     clean_checkpoint: Option<(PathBuf, JournalFence)>,
+    package_count: usize,
+    journal_diagnostic: Option<JournalDiagnostic>,
+}
+
+#[cfg(any(windows, test))]
+enum JournalDiagnostic {
+    Clean(usize),
+    Unavailable(String),
+    Failed(anyhow::Error),
 }
 
 #[cfg(any(windows, test))]
 impl VerifiedLaunch {
     pub fn commit_after_resume(self) {
+        // The caller has resumed the child. Release preparation leases before
+        // optional checkpoint I/O or a potentially blocking diagnostic stream.
+        drop(self._sources);
         if let Some((path, fence)) = self.clean_checkpoint {
             if let Err(error) = commit_journal_fence(&path, fence) {
                 eprintln!("Warning: verified launch succeeded, but its optional journal checkpoint could not be advanced: {error:#}");
             }
         }
+        match self.journal_diagnostic {
+            Some(JournalDiagnostic::Clean(records_scanned)) => {
+                println!("Final NTFS journal fence passed ({records_scanned} records examined)");
+            }
+            Some(JournalDiagnostic::Unavailable(reason)) => {
+                eprintln!("NTFS fence was unavailable; the mandatory whole-inventory check was repeated before resume: {reason}");
+            }
+            Some(JournalDiagnostic::Failed(error)) => {
+                eprintln!("NTFS fence failed; the mandatory whole-inventory check was repeated before resume: {error:#}");
+            }
+            None => {}
+        }
+        println!(
+            "Final suspended-process inventory and Resource.cfg check passed ({} packages)",
+            self.package_count
+        );
     }
 }
 
@@ -340,7 +366,9 @@ fn lease_inventory(
             }
         }
     }
-    let mut leases = Vec::with_capacity(directories.len() + inventory.packages.len());
+    let mut leases = Vec::with_capacity(
+        directories.len() + inventory.packages.len() + usize::from(config.canonical_path.is_some()),
+    );
     for directory in directories {
         let handle = fs::OpenOptions::new()
             .read(true)
@@ -360,6 +388,12 @@ fn lease_inventory(
             directory.display()
         );
         leases.push(handle);
+    }
+    // The first configuration lease predates the ancestor leases. Re-open the
+    // current leaf only after those ancestors are protected, so a parent rename
+    // cannot leave us protecting an old file while verifying its replacement.
+    if let Some(path) = &config.canonical_path {
+        leases.push(lease_file(path)?);
     }
     for package in &inventory.packages {
         leases.push(lease_file(&package.canonical_path)?);
@@ -526,6 +560,29 @@ mod tests {
         assert!(fs::remove_file(&cfg).is_err());
         drop(sources);
         assert!(File::options().write(true).open(&cfg).is_ok());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn configuration_replacement_is_leased_after_ancestor_protection() -> Result<()> {
+        let (temp, mods) = fixture()?;
+        let current = temp.path().join("external.cfg");
+        let previous = temp.path().join("previous.cfg");
+        let bytes = "PackedFile *.package\n";
+        fs::write(&current, bytes)?;
+        fs::write(&previous, bytes)?;
+        let (config, mut snapshot) = ConfigurationSnapshot::load(&mods, Some(&current))?;
+        // Model the initial handle surviving an ancestor rebind: path and bytes
+        // still match, but that old handle protects a different file object.
+        snapshot._lease = Some(lease_file(&previous)?);
+        assert!(File::options().write(true).open(&current).is_ok());
+        let inventory = scan_package_inventory(&mods, &config)?;
+        let sources = SourceFreshness::new(inventory, config, snapshot)?;
+        assert!(File::options().write(true).open(&current).is_err());
+        assert!(fs::remove_file(&current).is_err());
+        drop(sources);
+        assert!(File::options().write(true).open(&current).is_ok());
         Ok(())
     }
 

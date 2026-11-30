@@ -70,7 +70,7 @@ only against exact copied sources under `$A/path-policy`.
 | `fast-anything --json doctor` | Initially 1 while Cargo was unavailable; 0 after the local Cargo 1.100.1 toolchain was on `PATH`. |
 | `shrink-anything doctor` | 0. Missing optional language tools are listed by the tool. |
 | `rust-anything doctor --json` | 1. Cargo and the tool's own MCP self-check pass. Global Codex MCP/skill installation is absent, deliberately; no global setup was performed. Actual CLI analysis/profile commands below work. |
-| `shrink-anything -C . scan --lib --json` | 0. Final scan at this checkpoint recognizes 60 source files, 18,005 lines, 704,629 bytes and 24 dependency declarations. These are tool-recognized source metrics, not archive size. |
+| `shrink-anything -C . scan --lib --json` | 0. Repeated after native Rust PE diagnostics were added: 63 recognized source files, 19,358 lines, 757,838 bytes and 24 dependency declarations. These are tool-recognized source metrics, not archive size. |
 | `shrink-anything -C "$A/validator" verify -- python3 -m unittest discover -s . -p test_validator_optimization.py -v` | 0; 2 tests pass against exact copied validators. This is a focused validation check, not a substitute for the full project suite. |
 | `shrink-anything -C "$A/validator" report --lib` | 1, with “nothing has been cut yet”. The upstream report requires a destructive-cut baseline. No fake baseline was inserted and no cut was performed. This document records the read-only assessment. |
 | `fast-anything -C "$A/validator" --json scan --calibrate -- python3 reference_dbpf_validator.py ten-thousand.package --minimum-resources 10000` | 0. Complete 10,000-resource synthetic DBPF validation. |
@@ -195,9 +195,37 @@ use, including its lossy-encoding behavior. Exact-case tie-breaking, priority,
 depth, rule ordinal and stable sorting remain unchanged. The ordinary pairwise
 equivalence test is separate from the explicitly ignored performance experiment.
 
-The release-mode equivalent-work benchmark and final executable size are
-recorded in the release receipt when their build completes. This assessment does
-not treat an unmeasured comparator change as an established game speedup.
+The release-mode experiment sorted the same 50,000 complete deterministic ASCII
+paths in twelve alternating baseline/candidate and candidate/baseline pairs.
+Every result was asserted equal to the original complete order. An independent
+readback of the log found:
+
+| Metric | Original comparator | Candidate comparator |
+| --- | ---: | ---: |
+| Median of twelve sorts | 95.747 ms | 28.390 ms |
+| Minimum observed | 89.793 ms | 26.627 ms |
+| Maximum observed | 236.447 ms | 32.597 ms |
+
+The ratio of medians is 3.373×; the median of paired ratios is 3.327×. The
+236.447 ms original-path outlier is retained in the evidence. Twelve runs do not
+establish reliable p95/p99 tails. This is a measured sort-only improvement on
+this synthetic ASCII workload, with independently reviewed ordering equivalence.
+It is not a 3.373× game-load claim. The actual game, Windows launch and total
+preparation performance still require their own measurements.
+
+Reproduction:
+
+```sh
+cargo test --locked --release -p ts4accel-core \
+  scanner::tests::benchmark_path_order_equivalence -- --ignored --nocapture
+```
+
+The new `analyze-game` path is already native Rust and requires no language
+migration. Its read-only PE parser has eight passing focused regression tests,
+including every truncated fixture prefix, bounded import/export tables, ordinal
+and delay imports, explicit unresolved bound-IAT names, and unchanged fixture
+file hashes. This proves the synthetic diagnostic path, not analysis of game
+bytes that were unavailable in this session.
 
 ## Prioritized causal work
 
@@ -220,9 +248,9 @@ not treat an unmeasured comparator change as an established game speedup.
 
 ## Evidence limits
 
-The working-source census manifest contains 72 relevant source/build-input
+The updated working-source census manifest contains 75 relevant source/build-input
 files and has SHA-256
-`8b706d93bfc6ca4a901b7eadfdf85cea71522027be268f26757266c8a7f02117`.
+`86943ce11f403ba4aa4c1d221a144a3daa678384416d00a08045e88538fbb586`.
 Reconcile changed input hashes before reusing any result for a later candidate.
 Full project tests, packaging, final artifact digests, native Windows CI and
 actual Sims 4 acceptance belong in the single final release receipt. Neither
