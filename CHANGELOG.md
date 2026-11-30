@@ -5,6 +5,8 @@
 - Added allocation-free equivalent ASCII path ordering; retained Unicode fallback and original precedence semantics. Measured only the comparator workload, not game loading.
 - Preserved Windows LastError across all six production file hooks and original-request retries, including successful calls that clear or retain the prior error.
 - Added actual-DLL native fixtures, concurrent production-hook contracts and Cargo-derived native version metadata.
+- Added the actual Rust suspended-launcher fixture and repaired the missing-system-loader startup case with a bounded owned-thread initialization step. The primary application thread stays suspended until runtime readiness and final source checks; DLL/TLS initialization remains a real-game qualification concern.
+- Resolved protected roots and operation paths through existing physical filesystem ancestors, fixing Windows canonical/ordinary/short-path alias mismatches while supporting a new workspace outside protected roots.
 - Added bounded read-only PE analysis of the executable/Simulation pair.
 - Fixed the Windows short-path test fixture, pinned build inputs and added source/binary receipts plus package identity checks.
 - Public release and actual Sims 4 performance remain pending exact-build game acceptance; no engine rewrite, unsupported private hook, resource deletion or fabricated benchmark was introduced.

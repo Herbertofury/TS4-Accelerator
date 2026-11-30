@@ -70,17 +70,35 @@ only against exact copied sources under `$A/path-policy`.
 | `fast-anything --json doctor` | Initially 1 while Cargo was unavailable; 0 after the local Cargo 1.100.1 toolchain was on `PATH`. |
 | `shrink-anything doctor` | 0. Missing optional language tools are listed by the tool. |
 | `rust-anything doctor --json` | 1. Cargo and the tool's own MCP self-check pass. Global Codex MCP/skill installation is absent, deliberately; no global setup was performed. Actual CLI analysis/profile commands below work. |
-| `shrink-anything -C . scan --lib --json` | 0. Repeated after native Rust PE diagnostics were added: 63 recognized source files, 19,358 lines, 757,838 bytes and 24 dependency declarations. These are tool-recognized source metrics, not archive size. |
+| `shrink-anything -C . scan --lib --json` | 0. Repeated on the final frozen source: raw root scan recognizes 68 source files, 20,442 lines, 806,472 bytes and 24 dependency declarations. This raw total includes the preserved third-party source, which is excluded from first-party metrics below. |
+| `shrink-anything -C docs/third-party scan --lib --json` | 0. Scope-only census recognizes the two unchanged option-ext source files: 91 lines, 2,887 bytes and zero dependency declarations. These files are retained for notice/source availability and are not optimization candidates. |
 | `shrink-anything -C "$A/validator" verify -- python3 -m unittest discover -s . -p test_validator_optimization.py -v` | 0; 2 tests pass against exact copied validators. This is a focused validation check, not a substitute for the full project suite. |
 | `shrink-anything -C "$A/validator" weigh "$PWD/target/release/ts4accel"` | 0. Assessed Linux development executable: 6,300,944 bytes. No destructive follow-up was run. This is an intermediate Linux artifact, not the final Windows package. |
 | `shrink-anything -C "$A/validator" report --lib` | 1, with “nothing has been cut yet”. The upstream report requires a destructive-cut baseline. No fake baseline was inserted and no cut was performed. This document records the read-only assessment. |
 | `fast-anything -C "$A/validator" --json scan --calibrate -- python3 reference_dbpf_validator.py ten-thousand.package --minimum-resources 10000` | 0. Complete 10,000-resource synthetic DBPF validation. |
 | `fast-anything -C "$A/path-policy" --json scan -- g++ -std=c++20 -O2 path_policy_tests.cpp path_policy.cpp -I.` | 0. Native policy regression workload executes; bridge eligibility is rejected for `std::wstring`, `std::wstring_view` and `std::optional<RedirectedPath>`. |
 | `fast-anything -C "$A/validator" --json report` | 1, with “no benchmark yet”. No port was adopted, so there is no original-versus-port benchmark report to claim. |
-| `rust-anything analyze tools --lang python --json --out "$A/results/rust-analyze-python-final.json"` | 0. Ten source files, four test files, ten units, zero parse errors; nine ready and one caution are heuristic migration labels. Includes the native-build receipt helper. |
-| `rust-anything analyze scripts --lang powershell --json --out "$A/results/rust-analyze-powershell-final.json"` | 0. Six source files/units, zero parse errors; five ready and one caution. Static parsing does not prove PowerShell execution or Windows compatibility. |
+| `rust-anything analyze tools --lang python --json --out "$A/results/rust-analyze-python-final.json"` | 0. Ten source files, four test files, ten units, 2,626 code lines, zero parse errors; nine ready and one caution are heuristic migration labels. Includes the native-build receipt helper. |
+| `rust-anything analyze runtime/tests --lang python --json --out "$A/results/rust-analyze-fixture-python-final.json"` | 0. One source file/unit, 76 code lines, zero parse errors, labeled ready. This native PE smoke-test adapter remains an independent Python verifier; it is not a game performance target. |
+| `rust-anything analyze scripts --lang powershell --json --out "$A/results/rust-analyze-powershell-final.json"` | 0. Six source files/units, 511 code lines, zero parse errors; five ready and one caution. Static parsing does not prove PowerShell execution or Windows compatibility. |
 | `rust-anything profile "$A/validator" --lang python --json -- python3 reference_dbpf_validator.py ten-thousand.package --minimum-resources 10000` | 0. Same complete validator workload; no migration selected. |
 | `python3 "$A/google-migrate-to-rust/telemetry.py" scan-codebase --telemetry "$A/results/google-migration-telemetry.json" --phase before --dir runtime/src` | 0, following local `init`; repeated after hook error-preservation changes. Census: eleven native source/header files, 1,104 code lines, maximum file 426 lines. Lexical hazard counts are heuristic matches, not confirmed bugs. |
+
+The final **first-party source metrics** are **66 recognized files, 20,351 lines,
+18,319 code lines, 803,585 bytes and 24 dependency declarations**. The pinned
+Shrink CLI has no exclusion flag, so these metrics are the exact root-scan
+counts minus the separate `docs/third-party` census; both raw outputs are
+retained. The calculation is recorded in
+`$A/results/shrink-first-party-final.json`. No ignore rules or source inputs
+were changed to obtain it. These are source metrics, not package size.
+
+The complete third-party notice collection, including the unchanged published
+`option-ext` source, is outside the first-party optimization scope. Preserve its
+exact upstream bytes and attribution. Its machine-readable inventory can add
+lexical references to a whole-repository scan, so dependency-cut hints from
+earlier scans are retained as historical observations, not silently upgraded
+to proof that a dependency is used or unused. No notice or source-availability
+file is a shrink target.
 
 The validator fixture was created with:
 
@@ -230,7 +248,7 @@ bytes that were unavailable in this session.
 
 The weighed Linux executable reports `ts4accel 0.7.1-dev.1` and has SHA-256
 `f219dd16b4a45cb9394c7220d92dd14e3739d33a4c35475af0b101202a9bc733`.
-It predates the final explanatory JSON limitation about per-file identity;
+It predates the final diagnostic, launch and safety fixes;
 the final Windows receipt must identify the actual shipped binary separately.
 No before/after binary-size reduction is claimed.
 
@@ -255,9 +273,17 @@ No before/after binary-size reduction is claimed.
 
 ## Evidence limits
 
-The updated working-source census manifest contains 75 relevant source/build-input
-files and has SHA-256
-`86943ce11f403ba4aa4c1d221a144a3daa678384416d00a08045e88538fbb586`.
+The final frozen native-launch/safety source census manifest contains
+84 source-tree/build-input files and has SHA-256
+`61a77be3cdeff3bba2b35f5ddcc2310d068b4a162538c3deb7fe1e4a1cbe92f5`.
+It includes the Cargo files and lockfile, pinned Rust toolchain, `crates`,
+`runtime`, `scripts`, `tools` and workflow inputs; `docs/third-party` is excluded.
+Each input was compared byte-for-byte with its Git blob at the source freeze.
+The local manifest is
+`$A/results/assessed-source-manifest-final.json`; each sorted entry records its
+relative path and SHA-256. The accompanying static assessments were refreshed
+at commit `92a0a3bb585c62dec594726bc7586a7e088f0944` without rerunning the
+earlier performance experiments or treating them as measurements of new code.
 Reconcile changed input hashes before reusing any result for a later candidate.
 Full project tests, packaging, final artifact digests, native Windows CI and
 actual Sims 4 acceptance belong in the single final release receipt. Neither

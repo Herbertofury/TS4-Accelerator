@@ -36,8 +36,12 @@ or certify the current candidate.
   denied writes, unrelated paths and original-file readback.
 - A separate required Windows pipeline fixture invokes the actual Rust launcher
   against original synthetic EXE/Simulation binaries and a generated DBPF. It
-  checks the suspended startup, remote injection, readiness and resume sequence;
-  its existence does not mean the exact-candidate run has passed.
+  checks suspended startup, bounded loader initialization, remote injection,
+  readiness before the application body, resume and actual generated reads.
+  It passed with all eight other native tests in the checkpoint below.
+- Protected roots and operation destinations resolve through their existing
+  physical filesystem ancestors before comparison, including prospective
+  workspaces. Native Windows regressions cover ordinary/canonical/short aliases.
 - `analyze-game --game ...` inspects the selected EXE and exact Simulation
   companion read-only. It reports hashes and declared PE tables without loading
   game code, assigning private ABI compatibility, or installing hooks.
@@ -61,9 +65,16 @@ or certify the current candidate.
 | `analyze-game` report | Observed identities and declared PE metadata | Runtime API coverage, safe private offsets or engine replacement |
 | Offline preparation benchmark | The measured equivalent fixture workload | FPS or whole-game startup improvement |
 
-Consult the exact commit's [Windows CI run](https://github.com/Herbertofury/TS4-Accelerator/actions/workflows/windows-ci.yml)
-and packaged build receipt for current build/fixture outcomes. The suite's
-existence and a prior successful run do not certify a changed artifact.
+The complete native-launch checkpoint is [run 46480580716](https://github.com/Herbertofury/TS4-Accelerator/actions/runs/46480580716):
+131 Rust tests, all nine CTests and packaging passed. Its branch head is
+`92a0a3bb585c62dec594726bc7586a7e088f0944`; the actual tested PR merge commit is
+`e5230510c6371d844254c22c94c17bc4d8ea40e8`. Consult each later artifact's own
+workflow run and BUILD-INFO.json; a prior pass does not certify changed bytes.
+
+The final documentation package includes all 127 locked registry-package
+notices, the pinned MinHook/HDE notices, native and standard-library provenance,
+and unchanged source accompanying option-ext's MPL terms. The notice manifest
+is independently checked and included in the complete package checksum set.
 
 ## Remaining promotion gates
 

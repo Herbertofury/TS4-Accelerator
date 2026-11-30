@@ -12,10 +12,12 @@ The complete Cargo **0.7.0** checkpoint was recovered and verified before these 
 
 - Mandatory complete inventory and exact Resource.cfg checks at publication and immediately before suspended-process resume, including paths without an NTFS journal.
 - Windows source/configuration handles held through resume to reject pre-existing writers and prevent replacement or writes to known inputs during preparation.
+- Physical path checks that reconcile ordinary, canonical and short Windows names before protecting game/user-data roots, including a workspace that has not been created yet.
 - Fail-closed callback checks at shadow swap/seal and active snapshot publication, with prior generated state restored on failure.
 - Allocation-free ASCII path comparisons with unchanged Unicode fallback and exact ordering. A paired 50,000-path Linux microbenchmark measures the sorting step only; see [optimization evidence](docs/evidence/optimization-review.md).
 - Windows error-state preservation across the DLL's six file hooks, exact-original retries and preserved once-only cache-policy diagnostics.
 - Native Windows fixtures that load the actual DLL in disposable child processes and test redirects, original-file visibility, write refusal, concurrency and version metadata.
+- A required fixture that runs the actual Rust suspended launcher, including bounded system-loader initialization, verified remote injection, readiness before primary-thread resume and generated-package reads.
 - A read-only `analyze-game` command for exact executable/Simulation DLL hashes and bounded PE metadata, imports and exports.
 - Pinned Rust 1.100.1, an immutable MinHook revision, shared Cargo/DLL version metadata, and hash-verified development packaging.
 
@@ -28,11 +30,13 @@ The complete Cargo **0.7.0** checkpoint was recovered and verified before these 
 3. Reuse verified metadata or parse DBPF indexes read-only. Unsupported or unprovable packages remain byte-for-byte passthrough.
 4. Plan content-addressed shards, prove effective resource winners and unique generated TGIs, and verify every copied compressed payload.
 5. Publish generated packages and a sealed compiled resource snapshot transactionally, checking complete source/configuration freshness at publication boundaries.
-6. Start the selected game suspended, inject the runtime and require the session-specific ready handshake.
+6. Start the selected game with its primary thread suspended, initialize and verify the system loader if necessary, inject the runtime and require the session-specific ready handshake.
 7. Check the complete inventory/configuration again, apply an available NTFS journal fence, then resume while holding known-file leases.
 8. Redirect only the intended Resource.cfg and reserved generated-package paths. Scripts and unrelated mod data retain their original paths.
 
 Directory handles do not freeze new child creation. The final inventory/journal checks narrow the mutation window but are not an atomic filesystem snapshot of a concurrently changing Mods tree. Close mod editors/updaters during preparation. A failed freshness check refuses accelerated resume; launch normally or retry after the source tree is stable.
+
+The optional loader-initialization step runs a small owned helper thread while the primary application thread remains suspended. Windows can execute DLL/TLS initialization during that step. The synthetic launcher fixture checks the primary application body; actual game initialization still requires separate qualification.
 
 The compiled TGI snapshot is staged and validated. Direct installation into undocumented game resource-manager structures remains disabled. Recognized executable hashes identify historical binary pairs; they do not certify this build against a newer game patch.
 
@@ -55,7 +59,7 @@ out/BUILD-INFO.json
 out/SOURCE-SHA256SUMS.txt
 ```
 
-The package preserves the `out/`, `scripts/`, `tools/` and `docs/` layout and adds `SHA256SUMS.txt`. Packaging refuses a missing receipt, swapped binaries, a mismatched source manifest or an existing destination. `BUILD-INFO.json` records exact source/binary identity and explicitly records pending game qualification.
+The package preserves the `out/`, `scripts/`, `tools/`, `docs/` and `wiki/` layout and adds `SHA256SUMS.txt`. Packaging refuses a missing receipt, swapped binaries, a mismatched source manifest, missing or extra bundled content, or an existing destination. `BUILD-INFO.json` records exact source/binary identity and explicitly records pending game qualification.
 
 ## Inspect the actual game binaries
 

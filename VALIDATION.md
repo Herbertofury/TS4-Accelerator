@@ -4,22 +4,28 @@ Date: 2026-11-30. **Development validation is distinct from current-game qualifi
 
 ## Observed development evidence
 
-The first successful native Windows checkpoint is branch commit `51130c6b67cce0cc875d0f51d9a6d1b02f94f968`, tested through PR merge commit `1a94b45273a09ec08ca75fbf9a63cf866335eaa9` in [Windows CI run 46475005691](https://github.com/Herbertofury/TS4-Accelerator/actions/runs/46475005691). Later artifacts must pass their own exact-commit gates; this earlier pass is not a blanket certificate.
+The complete native-launch checkpoint is branch commit `92a0a3bb585c62dec594726bc7586a7e088f0944`, tested through PR merge commit `e5230510c6371d844254c22c94c17bc4d8ea40e8` in [Windows CI run 46480580716](https://github.com/Herbertofury/TS4-Accelerator/actions/runs/46480580716). Both jobs, all native tests and packaging succeeded. Later documentation/notice packaging and release artifacts must pass their own exact-commit gates; this pass is not a blanket certificate for changed artifacts.
 
 | Gate | Observed evidence |
 | --- | --- |
 | Verified source recovery | All 103 recovered files and complete manifest match; see SOURCE_RECOVERY_STATUS.md. |
-| Linux Rust | 128 tests passed at the first integrated checkpoint; one explicit sorting benchmark is excluded from ordinary tests and was run separately. Formatting and warnings-denied Clippy passed. |
-| Windows Rust | 126 tests passed, with one explicit benchmark ignored; formatting, Clippy and release build passed under pinned Rust 1.100.1. Platform-specific test counts differ intentionally. |
+| Linux Rust | 132 tests passed after the loader/path-safety changes; one explicit sorting benchmark is excluded from ordinary tests and was run separately. Formatting and warnings-denied Clippy passed. |
+| Windows Rust | 131 tests passed: 30 CLI, 94 core, four publication-freshness and three writer-differential tests; one explicit benchmark ignored. Formatting, Clippy and release build passed under pinned Rust 1.100.1. Platform-specific test counts differ intentionally. |
 | Independent DBPF | 10,000-resource fixture, deep package/compact-index checks, 58 differential structural cases and three winner scenarios passed, including on Windows. |
-| Python / PowerShell | Unattended, validator, PresentMon and packaging suites passed in Windows CI. Linux subprocess fixtures and the Windows PowerShell cases run in their respective lanes; platform skips are explicit. |
+| Python / PowerShell | Windows suites: 30 unattended cases (11 explicit platform skips), nine packaging cases, two optimized-mode validator cases and 19 PresentMon cases. Native PowerShell parsing/execution passed. Linux subprocess fixtures run in the portable lane. |
 | Portable native contracts | Snapshot, policy and redirected-read callback shim checks passed. |
-| MSVC runtime | Release build and all seven initial native CTests passed, including production hooks and actual DLL loading in observe/normalize child fixtures. |
-| Build/package identity | CLI/DLL version agreement and initial build receipt/package gates passed. Additional source-set and exact-configuration checks are part of the continuing candidate. |
-| Full Rust suspended launcher | An additional synthetic launcher gate is being added to cover remote injection; direct DLL loading does not prove this path. |
+| MSVC runtime | Release build and all nine native CTests passed, including production hooks, actual DLL loading in observe/normalize child fixtures, the actual Rust launcher and native PE analysis. |
+| Build/package identity | CLI/DLL version agreement, exact Release configuration, source-set completeness, build receipts and staged package checks passed. Every new draft reruns these gates and verifies uploaded asset readback. |
+| Full Rust suspended launcher | Passed in the same run: primary-thread suspension, bounded loader bootstrap, verified remote injection, ready handshake before the application body, exact config/package reads, enumeration, mapped reads, write refusal, original-file preservation and owned-process exit. |
+| Physical path protection | Windows regressions for ordinary/canonical and short-path overlap passed, along with absent-workspace and ambiguous-name checks. Linux alias, dangling-link and changed-destination checks passed locally. |
+| Third-party notices | All 127 locked registry archives verified; exact notices, source availability and native/standard-library provenance independently reviewed. Complete notice files join subsequent package manifests. |
 | Actual Sims 4 | Not executed. Current vendor binary pair and an accessible game-test host remain unavailable. |
 
 Cargo 1.100.1 reports existing manifest advisories for unused `notify` and `thiserror` declarations. Warnings-denied Clippy succeeds; these declarations were not removed as an artificial shrink operation.
+
+The full launcher test exposed two production defects that direct DLL-loading fixtures had not covered: an unmapped system-loader image in the suspended child and ordinary/canonical Windows path mismatches in protected-root comparison. Both were repaired and passed the native checkpoint above. Two additional fixture corrections preserved exact checks: generated Resource.cfg uses CRLF bytes, and native filesystem calls use backslashes when joined to verbatim Windows paths. No assertion was relaxed to obtain the pass.
+
+The loader helper keeps the primary application thread suspended; Windows may run DLL/TLS initialization on the helper thread. This distinction remains a real-game acceptance requirement.
 
 ## Current required build command
 

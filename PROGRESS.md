@@ -7,15 +7,19 @@ Last reconciled: 2026-11-30.
 - [x] Preserve Win32 last-error and original file-request semantics; retain benchmark diagnostics.
 - [x] Add equivalent allocation-free ASCII path ordering and record paired microbenchmark results.
 - [x] Add bounded read-only actual-binary PE reporting without private hook assumptions.
-- [x] Pass the first native Windows Rust/MSVC/actual-DLL/package checkpoint ([run](https://github.com/Herbertofury/TS4-Accelerator/actions/runs/46475005691)).
+- [x] Pass the complete native Windows Rust/MSVC/actual-DLL/actual-launcher/package checkpoint ([run](https://github.com/Herbertofury/TS4-Accelerator/actions/runs/46480580716)): 131 Rust tests and all nine CTests.
 - [x] Perform the four mandated optimization assessments with explicit applicability and no unsafe cuts.
-- [ ] Complete the additional actual Rust-launcher synthetic integration gate and all final candidate checks.
+- [x] Repair suspended-loader initialization and Windows physical-path containment, with native regressions.
+- [x] Verify the locked dependency/license inventory and include exact third-party notices and required source availability.
+- [x] Complete the actual Rust-launcher synthetic integration gate; final documentation/package commits rerun the same required gates.
 - [ ] Verify the final unpublished draft's exact source/binary assets and readback.
 - [ ] Obtain the actual current game binary pair and working Windows game-test environment.
 - [ ] Complete current-game conflicts/scripts/tools/save/restart/data/performance acceptance.
 - [ ] Public release: blocked until those exact-build game gates pass.
 
 Detailed evidence is in VALIDATION.md, SOURCE_RECOVERY_STATUS.md and docs/evidence/optimization-review.md. GitHub source checkpoints are durable. The automatic approval review rejected the separate Drive source-archive upload because that upload/destination was not explicitly authorized; no upload retry or indirect workaround was attempted.
+
+Draft asset creation/readback is a workflow outcome, not a source checklist assumption. The draft workflow attaches exact source/binary identities only after both jobs pass for its commit. Consult that run and BUILD-INFO.json before treating any later artifact as verified.
 
 ## Historical progress
 
