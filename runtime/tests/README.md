@@ -68,6 +68,13 @@ the complete Windows pipeline. An explicitly supplied missing CLI fails CMake
 configuration. A standalone DLL-only configure may omit the parameter; CMake
 then clearly reports that launcher coverage is not configured.
 
+The same configured pipeline also runs `native_pe_analyzer`. It invokes the
+actual `analyze-game` command on the compiler-produced fixture pair and checks
+its SHA-256/size against independent Python reads, AMD64/PE32+ metadata, complete
+declared imports, the known companion import/export and a native file API import.
+Inputs must remain unchanged and the report must explicitly remain unqualified.
+This checks real compiler-produced PE tables without executing vendor code.
+
 ## Error-state contract
 
 Every detour constructs `LastErrorState` before allocating path/conversion

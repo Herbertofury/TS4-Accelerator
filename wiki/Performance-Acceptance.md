@@ -45,7 +45,7 @@ the manual harness rotates ordinary, observe and normalize launches:
 The manual route waits for the tester to identify a fully interactive menu;
 retain that measurement limitation. The unattended route requires an
 independently validated menu detector and explicit isolation evidence. See
-[Unattended Benchmark](https://github.com/Herbertofury/TS4-Accelerator/blob/work/accelerator-release-0.7.1/docs/UNATTENDED_BENCHMARK.md).
+[Unattended Benchmark](https://github.com/Herbertofury/TS4-Accelerator/blob/main/docs/UNATTENDED_BENCHMARK.md).
 A runtime `.ready` marker means hooks initialized, not that the game menu or a
 save is ready.
 

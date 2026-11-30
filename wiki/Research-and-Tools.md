@@ -3,7 +3,7 @@
 The current 0.7.1-dev.1 assessment retains the native Rust core and small C++
 Windows adapter. Language rewrites, binary size reduction and engine hooks need
 measured equivalent-work evidence; their names do not establish a speed gain.
-See the [pinned optimization assessment](https://github.com/Herbertofury/TS4-Accelerator/blob/work/accelerator-release-0.7.1/docs/evidence/optimization-review.md)
+See the [pinned optimization assessment](https://github.com/Herbertofury/TS4-Accelerator/blob/main/docs/evidence/optimization-review.md)
 for actual Fast Anything, Shrink Anything, Rust Anything and Google
 migrate-to-rust applicability, commands and decisions.
 
@@ -15,7 +15,7 @@ public metadata and names, not vendor executable bytes. Static import lists
 omit dynamically resolved activity; export names do not establish private
 function signatures, ownership, thread rules or replacement compatibility.
 
-The historical [Bin analysis](https://github.com/Herbertofury/TS4-Accelerator/blob/work/accelerator-release-0.7.1/docs/BIN_ANALYSIS.md)
+The historical [Bin analysis](https://github.com/Herbertofury/TS4-Accelerator/blob/main/docs/BIN_ANALYSIS.md)
 is explicitly dated. No game binary bytes were newly retrieved during this
 development checkpoint. Trace the actual installed build before choosing a
 resource, decompression or scheduling intervention.

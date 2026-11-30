@@ -1,0 +1,164 @@
+name: Publish reviewed Wiki pages
+
+on:
+  push:
+    branches: [main]
+    paths: ['wiki/**']
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: wiki-sync-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Require the reviewed main branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+      - name: Check out the exact reviewed source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: source
+          persist-credentials: false
+      - name: Add pages, push without force, and verify fresh remote bytes
+        shell: bash
+        env:
+          TS4ACCEL_WIKI_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C "$GITHUB_WORKSPACE/source" rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$GITHUB_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
+          WIKI_REMOTE="https://github.com/${GITHUB_REPOSITORY}.wiki.git"
+          WIKI_WORK="$(mktemp -d "$RUNNER_TEMP/ts4accel-wiki.XXXXXXXX")"
+          export SOURCE_WIKI="$GITHUB_WORKSPACE/source/wiki"
+          export WIKI_CHECKOUT="$WIKI_WORK/wiki"
+          export WIKI_READBACK="$WIKI_WORK/readback"
+          export WIKI_MANIFEST="$WIKI_WORK/manifest.json"
+
+          # Use only this job's repository token. It is never stored in a Git
+          # remote/config, passed on a command line, or printed to the log.
+          cat > "$WIKI_WORK/askpass.sh" <<'SH'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' x-access-token ;;
+            *Password*) printf '%s\n' "$TS4ACCEL_WIKI_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          SH
+          chmod 700 "$WIKI_WORK/askpass.sh"
+          trap 'rm -f "$WIKI_WORK/askpass.sh"' EXIT
+          export GIT_ASKPASS="$WIKI_WORK/askpass.sh"
+          export GIT_TERMINAL_PROMPT=0
+
+          # The Wiki already exists on master. Authentication or branch errors
+          # are real failures, never a reason to create/replace a repository.
+          git -c credential.helper= clone --single-branch --branch master "$WIKI_REMOTE" "$WIKI_CHECKOUT"
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+
+          def tree(path):
+              raw = subprocess.check_output(['git', '-C', str(path), 'ls-tree', '-rz', '--full-tree', 'HEAD'])
+              entries = {}
+              for record in raw.split(b'\0'):
+                  if record:
+                      metadata, name = record.split(b'\t', 1)
+                      entries[name.decode('utf-8')] = metadata.decode('ascii')
+              return entries
+
+          source, checkout = Path(os.environ['SOURCE_WIKI']), Path(os.environ['WIKI_CHECKOUT'])
+          require(source.is_dir() and not source.is_symlink(), 'Wiki source must be a real directory')
+          pages = sorted(source.iterdir())
+          require(bool(pages) and (source / 'Home.md').is_file(), 'Missing reviewed Wiki Home/page set')
+          expected = {}
+          for page in pages:
+              require(re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]*\.md', page.name) is not None
+                      and page.is_file() and not page.is_symlink(),
+                      'Only reviewed regular top-level Markdown pages may be published: ' + page.name)
+              target = checkout / page.name
+              require(not target.is_symlink() and (not target.exists() or target.is_file()),
+                      'Existing Wiki destination is not a regular page: ' + page.name)
+              data = page.read_bytes()
+              expected[page.name] = hashlib.sha256(data).hexdigest()
+          before = tree(checkout)
+          for page in pages:
+              (checkout / page.name).write_bytes(page.read_bytes())
+          preserved = {name: metadata for name, metadata in before.items() if name not in expected}
+          manifest = {'source_commit': os.environ['GITHUB_SHA'], 'pages': expected,
+                      'previous_paths': sorted(before), 'preserved_entries': preserved}
+          Path(os.environ['WIKI_MANIFEST']).write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+          subprocess.run(['git', '-C', str(checkout), 'add', '--', *expected], check=True)
+          deleted = subprocess.check_output(['git', '-C', str(checkout), 'diff', '--cached', '--name-only', '--diff-filter=D'])
+          require(not deleted, 'Wiki sync must never delete a tracked path')
+          print(f'Staged {len(expected)} reviewed pages; preserving {len(preserved)} other tracked entries.')
+          PY
+
+          git -C "$WIKI_CHECKOUT" config user.name 'github-actions[bot]'
+          git -C "$WIKI_CHECKOUT" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          DIFF_STATUS=0
+          git -C "$WIKI_CHECKOUT" diff --cached --quiet -- || DIFF_STATUS=$?
+          case "$DIFF_STATUS" in
+            0) echo 'Reviewed Wiki pages already match; checking remote readback.' ;;
+            1)
+              git -C "$WIKI_CHECKOUT" commit -m "docs: sync reviewed Wiki from ${GITHUB_SHA:0:12}"
+              # A concurrent edit causes an ordinary non-fast-forward failure.
+              # Do not force, delete, reset, or automatically overwrite it.
+              git -c credential.helper= -C "$WIKI_CHECKOUT" push origin HEAD:refs/heads/master
+              ;;
+            *) exit "$DIFF_STATUS" ;;
+          esac
+          export WIKI_PUBLISHED_COMMIT="$(git -C "$WIKI_CHECKOUT" rev-parse HEAD)"
+          git -c credential.helper= clone --single-branch --branch master "$WIKI_REMOTE" "$WIKI_READBACK"
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+
+          readback = Path(os.environ['WIKI_READBACK'])
+          manifest = json.loads(Path(os.environ['WIKI_MANIFEST']).read_text(encoding='utf-8'))
+          actual_head = subprocess.check_output(['git', '-C', str(readback), 'rev-parse', 'HEAD'], text=True).strip()
+          require(actual_head == os.environ['WIKI_PUBLISHED_COMMIT'], 'Remote Wiki changed before exact-commit readback')
+          for name, expected in manifest['pages'].items():
+              page = readback / name
+              require(page.is_file() and not page.is_symlink()
+                      and hashlib.sha256(page.read_bytes()).hexdigest() == expected,
+                      'Published Wiki page SHA-256 mismatch: ' + name)
+          entries = {}
+          raw = subprocess.check_output(['git', '-C', str(readback), 'ls-tree', '-rz', '--full-tree', 'HEAD'])
+          for record in raw.split(b'\0'):
+              if record:
+                  metadata, name = record.split(b'\t', 1)
+                  entries[name.decode('utf-8')] = metadata.decode('ascii')
+          require(set(manifest['previous_paths']).issubset(entries), 'A pre-existing Wiki path was deleted')
+          for name, metadata in manifest['preserved_entries'].items():
+              require(entries.get(name) == metadata, 'Unmanaged Wiki content changed: ' + name)
+          print(f"Verified remote commit {actual_head}: every one of {len(manifest['pages'])} page hashes matches; all previous paths retained.")
+          summary = Path(os.environ['GITHUB_STEP_SUMMARY'])
+          with summary.open('a', encoding='utf-8') as output:
+              output.write(f"Published and verified {len(manifest['pages'])} Wiki pages from `{manifest['source_commit']}`.\n\n")
+              output.write(f"Wiki commit: `{actual_head}`. Existing paths retained; release qualification gates unchanged.\n")
+          PY

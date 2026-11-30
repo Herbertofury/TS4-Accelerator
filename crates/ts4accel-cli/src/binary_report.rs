@@ -492,6 +492,7 @@ pub fn run(game: &Path) -> Result<Value> {
     Ok(json!({
         "schema": "ts4accel.static-pe-report.v1",
         "analysis_kind": "read_only_declared_pe_tables",
+        "game_qualified": false,
         "hook_qualification": "not_assessed",
         "limitations": [
             "Declared imports are not a runtime API trace; dynamically resolved or unpacked imports are not observed.",
@@ -708,6 +709,7 @@ mod tests {
         std::fs::write(&exe, &bytes)?;
         std::fs::write(&dll, &bytes)?;
         let report = run(&exe)?;
+        assert_eq!(report["game_qualified"], false);
         assert_eq!(report["hook_qualification"], "not_assessed");
         assert_eq!(
             report["executable"]["sha256"],

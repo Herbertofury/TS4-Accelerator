@@ -79,8 +79,13 @@ void CheckBody(const fs::path& root) {
     CHECK(!fs::exists(workspace / L"state" / (L"runtime-" + session + L".failed")));
     CHECK(Environment(L"TS4ACCEL_CACHE_POLICY") == L"observe");
 
-    const auto mods = root / L"UserData" / L"Mods";
-    const auto shadow = workspace / L"shadow" / L"Mods";
+    // Use the launcher's canonical paths, while proving they identify our
+    // fixture. A runner's TEMP may contain an 8.3 alias; alias expansion is not
+    // part of this lexical redirect contract.
+    const fs::path mods(Environment(L"TS4ACCEL_REAL_MODS"));
+    const fs::path shadow(Environment(L"TS4ACCEL_SHADOW_MODS"));
+    CHECK(fs::equivalent(mods, root / L"UserData" / L"Mods"));
+    CHECK(fs::equivalent(shadow, workspace / L"shadow" / L"Mods"));
     CHECK(Read(mods / L"Resource.cfg") == kGeneratedConfig);
     CHECK(Read(shadow / L"Resource.cfg") == kGeneratedConfig);
     const auto generated = Read(shadow / kGeneratedRelative);
@@ -165,7 +170,9 @@ void Run(const fs::path& root, const fs::path& cli, const fs::path& runtime,
     const fs::path& host, const fs::path& companion, const fs::path& package) {
     const auto mods = root / L"UserData" / L"Mods";
     const auto workspace = root / L"Workspace";
-    const auto bin = root / L"Game" / L"Bin";
+    // The launch policy protects ancestors().nth(3), matching a real
+    // <installation>/Game/Bin layout. Keep both source and workspace outside it.
+    const auto bin = root / L"Installation" / L"Game" / L"Bin";
     fs::create_directories(bin);
     Write(mods / L"Resource.cfg", kOriginalConfig);
     Write(mods / L"unrelated.txt", kUnrelated);

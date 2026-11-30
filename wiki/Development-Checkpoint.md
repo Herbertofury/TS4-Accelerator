@@ -81,5 +81,5 @@ installation or authorized private copy to establish the current identity.
 Do not redistribute vendor binaries in source or release assets.
 
 The pinned optimization assessments are recorded in
-[the development assessment](https://github.com/Herbertofury/TS4-Accelerator/blob/work/accelerator-release-0.7.1/docs/evidence/optimization-review.md).
+[the development assessment](https://github.com/Herbertofury/TS4-Accelerator/blob/main/docs/evidence/optimization-review.md).
 Their conclusions do not waive the project's real-game release gates.

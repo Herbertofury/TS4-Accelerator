@@ -133,6 +133,7 @@ if(WIN32)
     if(NOT EXISTS "${TS4ACCEL_CLI}")
       message(FATAL_ERROR "TS4ACCEL_CLI was specified but its executable does not exist")
     endif()
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
     add_library(ts4accel_fixture_simulation SHARED tests/fixture_simulation.cpp)
     set_target_properties(ts4accel_fixture_simulation PROPERTIES OUTPUT_NAME "Simulation_x64" PREFIX "")
     add_executable(ts4accel_fixture_game tests/launcher_fixture.cpp)
@@ -153,6 +154,11 @@ if(WIN32)
         $<TARGET_FILE:ts4accel_fixture_simulation>
         "${CMAKE_CURRENT_SOURCE_DIR}/../fixtures/synthetic.package")
     set_tests_properties(actual_rust_launcher PROPERTIES TIMEOUT 90)
+    add_test(NAME native_pe_analyzer
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_binary_report.py"
+        --cli "${TS4ACCEL_CLI}" --game $<TARGET_FILE:ts4accel_fixture_game>
+        --simulation $<TARGET_FILE:ts4accel_fixture_simulation>)
+    set_tests_properties(native_pe_analyzer PROPERTIES TIMEOUT 40)
   else()
     message(STATUS "Standalone DLL tests only: actual Rust launcher integration requires -DTS4ACCEL_CLI=<built CLI>. scripts/build.ps1 always supplies it.")
   endif()
