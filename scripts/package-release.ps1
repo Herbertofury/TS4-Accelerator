@@ -16,6 +16,9 @@ if (-not (Test-Path (Join-Path $Out 'ts4accel_runtime.dll'))) {
     throw 'Missing out\ts4accel_runtime.dll. Run scripts\build.ps1 first.'
 }
 
+& python (Join-Path $Root 'tools/build_receipt.py') --root $Root --verify
+if ($LASTEXITCODE -ne 0) { throw 'Build identity verification failed; package refused.' }
+
 if ((Test-Path -LiteralPath $Stage) -or (Test-Path -LiteralPath $Zip)) {
     throw 'Release destination already exists. Choose a new -Name to preserve prior output.'
 }
@@ -25,6 +28,8 @@ $BinStage = Join-Path $Stage 'out'
 New-Item -ItemType Directory -Path $BinStage | Out-Null
 Copy-Item (Join-Path $Out 'ts4accel.exe') $BinStage
 Copy-Item (Join-Path $Out 'ts4accel_runtime.dll') $BinStage
+Copy-Item (Join-Path $Out 'BUILD-INFO.json') $BinStage
+Copy-Item (Join-Path $Out 'SOURCE-SHA256SUMS.txt') $BinStage
 Copy-Item (Join-Path $Root 'README.md') $Stage
 Copy-Item (Join-Path $Root 'PROGRESS.md') $Stage
 Copy-Item (Join-Path $Root 'VALIDATION.md') $Stage
@@ -40,6 +45,10 @@ Get-ChildItem (Join-Path $Root 'tools') -File | Where-Object { $_.Extension -in 
 $DocsStage = Join-Path $Stage 'docs'
 New-Item -ItemType Directory -Force -Path $DocsStage | Out-Null
 Get-ChildItem (Join-Path $Root 'docs') -File -Filter '*.md' | Copy-Item -Destination $DocsStage
+$Evidence = Join-Path $Root 'docs/evidence'
+if (Test-Path -LiteralPath $Evidence) {
+    Copy-Item $Evidence (Join-Path $DocsStage 'evidence') -Recurse
+}
 
 Get-ChildItem $Stage -File -Recurse | Get-FileHash -Algorithm SHA256 |
     Sort-Object Path |

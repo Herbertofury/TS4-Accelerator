@@ -28,10 +28,12 @@ pub use scanner::{
     PackageInventoryRecord, PackageRecord, ScanOptions, ScanReport,
 };
 pub use shard::{
-    build_shadow, load_sealed_shadow, BuildOptions, BuildReport, LoadOrderProof, ShardPlan,
+    build_shadow, build_shadow_with_source_check, load_sealed_shadow, BuildOptions, BuildReport,
+    LoadOrderProof, ShardPlan,
 };
 pub use snapshot::{
-    compile_resource_snapshot, compute_manifest_identity, load_active_resource_snapshot,
+    compile_resource_snapshot, compile_resource_snapshot_with_source_check,
+    compute_manifest_identity, load_active_resource_snapshot,
     load_active_resource_snapshot_expected, validate_snapshot, CompiledSnapshotReport,
     SnapshotValidation,
 };

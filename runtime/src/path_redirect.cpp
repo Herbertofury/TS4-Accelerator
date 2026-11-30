@@ -1,5 +1,6 @@
 #include "path_redirect.h"
 #include "cache_policy.h"
+#include "last_error.h"
 #include "path_policy.h"
 #include "readonly_open.h"
 #include <MinHook.h>
@@ -120,6 +121,7 @@ HANDLE OpenReadOnlyRedirectedFile(
     DWORD creation,
     DWORD flags,
     HANDLE templateFile) {
+    ts4accel::LastErrorState error;
     const auto decision = ts4accel::DecideGeneratedPackageCachePolicy(
         g_cachePolicyMode,
         redirected.generatedPackage,
@@ -135,6 +137,9 @@ HANDLE OpenReadOnlyRedirectedFile(
     if (decision.sawWriteThrough) {
         g_writeThroughSeen.fetch_add(1, std::memory_order_relaxed);
     }
+    // The benchmark consumer uses these bounded once-only diagnostics. Keep
+    // their existing contract until a separately qualified exporter replaces
+    // synchronous logging; the error guard isolates their Win32 side effects.
     if ((decision.sawNoBuffering || decision.sawWriteThrough) &&
         !g_loggedObservedCacheFlags.exchange(true, std::memory_order_relaxed)) {
         Log(L"Observed explicit no-buffering/write-through flags on a generated package open");
@@ -146,21 +151,20 @@ HANDLE OpenReadOnlyRedirectedFile(
         }
     }
 
-    HANDLE result = RealCreateFileW(
-        redirected.path.c_str(),
-        access,
-        share,
-        security,
-        creation,
-        decision.effectiveFlags,
-        templateFile);
+    HANDLE result = error.Invoke([&]() {
+        return RealCreateFileW(
+            redirected.path.c_str(), access, share, security, creation,
+            decision.effectiveFlags, templateFile);
+    });
     if (result == INVALID_HANDLE_VALUE && decision.changed) {
         g_cachePolicyRetries.fetch_add(1, std::memory_order_relaxed);
         if (!g_loggedRetry.exchange(true, std::memory_order_relaxed)) {
             Log(L"Cache-policy open failed; retrying with the game's original CreateFile flags");
         }
-        result = RealCreateFileW(
-            redirected.path.c_str(), access, share, security, creation, flags, templateFile);
+        result = error.Invoke([&]() {
+            return RealCreateFileW(
+                redirected.path.c_str(), access, share, security, creation, flags, templateFile);
+        });
     }
     return result;
 }
@@ -192,13 +196,18 @@ HANDLE WINAPI HookCreateFileA(
     DWORD creation,
     DWORD flags,
     HANDLE templateFile) {
+    ts4accel::LastErrorState error;
     if (const auto wide = AnsiToWide(name)) {
         if (auto redirected = RedirectPath(wide->c_str())) {
-            return OpenRedirectedFile(
-                *redirected, access, share, security, creation, flags, templateFile);
+            return error.Invoke([&]() {
+                return OpenRedirectedFile(
+                    *redirected, access, share, security, creation, flags, templateFile);
+            });
         }
     }
-    return RealCreateFileA(name, access, share, security, creation, flags, templateFile);
+    return error.Invoke([&]() {
+        return RealCreateFileA(name, access, share, security, creation, flags, templateFile);
+    });
 }
 
 HANDLE WINAPI HookCreateFileW(
@@ -209,35 +218,45 @@ HANDLE WINAPI HookCreateFileW(
     DWORD creation,
     DWORD flags,
     HANDLE templateFile) {
+    ts4accel::LastErrorState error;
     if (auto redirected = RedirectPath(name)) {
-        return OpenRedirectedFile(
-            *redirected, access, share, security, creation, flags, templateFile);
+        return error.Invoke([&]() {
+            return OpenRedirectedFile(
+                *redirected, access, share, security, creation, flags, templateFile);
+        });
     }
-    return RealCreateFileW(name, access, share, security, creation, flags, templateFile);
+    return error.Invoke([&]() {
+        return RealCreateFileW(name, access, share, security, creation, flags, templateFile);
+    });
 }
 
 DWORD WINAPI HookGetFileAttributesW(LPCWSTR name) {
+    ts4accel::LastErrorState error;
     if (auto redirected = RedirectPath(name)) {
-        return RealGetFileAttributesW(redirected->path.c_str());
+        return error.Invoke([&]() { return RealGetFileAttributesW(redirected->path.c_str()); });
     }
-    return RealGetFileAttributesW(name);
+    return error.Invoke([&]() { return RealGetFileAttributesW(name); });
 }
 
 BOOL WINAPI HookGetFileAttributesExW(
     LPCWSTR name,
     GET_FILEEX_INFO_LEVELS level,
     LPVOID info) {
+    ts4accel::LastErrorState error;
     if (auto redirected = RedirectPath(name)) {
-        return RealGetFileAttributesExW(redirected->path.c_str(), level, info);
+        return error.Invoke([&]() {
+            return RealGetFileAttributesExW(redirected->path.c_str(), level, info);
+        });
     }
-    return RealGetFileAttributesExW(name, level, info);
+    return error.Invoke([&]() { return RealGetFileAttributesExW(name, level, info); });
 }
 
 HANDLE WINAPI HookFindFirstFileW(LPCWSTR pattern, LPWIN32_FIND_DATAW data) {
+    ts4accel::LastErrorState error;
     if (auto redirected = RedirectPath(pattern)) {
-        return RealFindFirstFileW(redirected->path.c_str(), data);
+        return error.Invoke([&]() { return RealFindFirstFileW(redirected->path.c_str(), data); });
     }
-    return RealFindFirstFileW(pattern, data);
+    return error.Invoke([&]() { return RealFindFirstFileW(pattern, data); });
 }
 
 HANDLE WINAPI HookFindFirstFileExW(
@@ -247,16 +266,25 @@ HANDLE WINAPI HookFindFirstFileExW(
     FINDEX_SEARCH_OPS operation,
     LPVOID filter,
     DWORD flags) {
+    ts4accel::LastErrorState error;
     if (auto redirected = RedirectPath(pattern)) {
-        HANDLE result = RealFindFirstFileExW(
-            redirected->path.c_str(), level, data, operation, filter, flags | FIND_FIRST_EX_LARGE_FETCH);
-        if (result == INVALID_HANDLE_VALUE && GetLastError() == ERROR_INVALID_PARAMETER) {
-            result = RealFindFirstFileExW(
-                redirected->path.c_str(), level, data, operation, filter, flags);
+        const DWORD effectiveFlags = flags | FIND_FIRST_EX_LARGE_FETCH;
+        HANDLE result = error.Invoke([&]() {
+            return RealFindFirstFileExW(
+                redirected->path.c_str(), level, data, operation, filter, effectiveFlags);
+        });
+        if (result == INVALID_HANDLE_VALUE && error.Result() == ERROR_INVALID_PARAMETER &&
+            effectiveFlags != flags) {
+            result = error.Invoke([&]() {
+                return RealFindFirstFileExW(
+                    redirected->path.c_str(), level, data, operation, filter, flags);
+            });
         }
         return result;
     }
-    return RealFindFirstFileExW(pattern, level, data, operation, filter, flags);
+    return error.Invoke([&]() {
+        return RealFindFirstFileExW(pattern, level, data, operation, filter, flags);
+    });
 }
 
 

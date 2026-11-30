@@ -370,6 +370,15 @@ fn discover_candidates(
                 mods_dir.display()
             )
         })?;
+        // WalkDir does not follow symlinks, but silently omitting one would
+        // change the effective content of the redirected Mods view. Windows
+        // junctions and other reparse points must receive the same treatment.
+        if is_link_or_reparse_point(&item)? {
+            anyhow::bail!(
+                "unsupported symlink or reparse point in Mods tree: {}; launch without acceleration to preserve all content",
+                item.path().display()
+            );
+        }
         if !item.file_type().is_file() {
             continue;
         }
@@ -407,9 +416,57 @@ fn compare_candidates(left: &Candidate, right: &Candidate) -> Ordering {
     left.priority
         .cmp(&right.priority)
         .then_with(|| package_depth(&right.relative).cmp(&package_depth(&left.relative)))
-        .then_with(|| normalize_sort(&left.relative).cmp(&normalize_sort(&right.relative)))
-        .then_with(|| normalize_exact(&left.relative).cmp(&normalize_exact(&right.relative)))
+        .then_with(|| compare_normalized_paths(&left.relative, &right.relative))
         .then_with(|| left.rule_ordinal.cmp(&right.rule_ordinal))
+}
+
+// ASCII names dominate many large mod trees. Compare their normalized bytes
+// directly instead of allocating two lowercase strings on every comparison.
+// as_encoded_bytes is valid for ASCII on every supported platform, including
+// Windows; non-ASCII names retain the exact existing Unicode/lossy semantics.
+fn compare_normalized_paths(left: &Path, right: &Path) -> Ordering {
+    let left_bytes = left.as_os_str().as_encoded_bytes();
+    let right_bytes = right.as_os_str().as_encoded_bytes();
+    if left_bytes.is_ascii() && right_bytes.is_ascii() {
+        let slash = |byte: &u8| if *byte == b'\\' { b'/' } else { *byte };
+        left_bytes
+            .iter()
+            .map(|byte| slash(byte).to_ascii_lowercase())
+            .cmp(
+                right_bytes
+                    .iter()
+                    .map(|byte| slash(byte).to_ascii_lowercase()),
+            )
+            .then_with(|| {
+                left_bytes
+                    .iter()
+                    .map(slash)
+                    .cmp(right_bytes.iter().map(slash))
+            })
+    } else {
+        normalize_sort(left)
+            .cmp(&normalize_sort(right))
+            .then_with(|| normalize_exact(left).cmp(&normalize_exact(right)))
+    }
+}
+
+fn is_link_or_reparse_point(entry: &walkdir::DirEntry) -> Result<bool> {
+    #[cfg(windows)]
+    {
+        if entry.file_type().is_symlink() {
+            return Ok(true);
+        }
+        use std::os::windows::fs::MetadataExt;
+        let metadata = entry.metadata().with_context(|| {
+            format!(
+                "inspect Mods reparse attributes: {}",
+                entry.path().display()
+            )
+        })?;
+        Ok(metadata.file_attributes() & 0x0000_0400 != 0)
+    }
+    #[cfg(not(windows))]
+    Ok(entry.file_type().is_symlink())
 }
 
 fn package_depth(path: &Path) -> usize {
@@ -429,6 +486,104 @@ fn normalize_exact(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn reference_path_compare(left: &Path, right: &Path) -> Ordering {
+        normalize_sort(left)
+            .cmp(&normalize_sort(right))
+            .then_with(|| normalize_exact(left).cmp(&normalize_exact(right)))
+    }
+
+    #[test]
+    fn allocation_free_order_matches_reference_for_mixed_paths() {
+        let names = [
+            "A.package",
+            "a.package",
+            "Z.package",
+            "a-b.package",
+            "a_b.package",
+            "Creator/Hair.package",
+            "Creator\\Hair.package",
+            "creator/hair.package",
+            "Creator\\A Hair.package",
+            "Café.package",
+            "CAFÉ.package",
+            "ΟΣ.package",
+            "Οσ.package",
+            "İ.package",
+            "ı.package",
+            "日本語.package",
+            "🙂.package",
+            "",
+        ];
+        for left in names {
+            for right in names {
+                assert_eq!(
+                    compare_normalized_paths(Path::new(left), Path::new(right)),
+                    reference_path_compare(Path::new(left), Path::new(right)),
+                    "{left:?} vs {right:?}"
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn discovery_rejects_symlink_instead_of_omitting_content() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let mods = temp.path().join("Mods");
+        fs::create_dir(&mods)?;
+        let outside = temp.path().join("outside.package");
+        fs::write(&outside, b"opaque mod payload")?;
+        std::os::unix::fs::symlink(&outside, mods.join("linked.package"))?;
+        let config = ResourceConfig::load(None)?;
+        assert!(discover_candidates(&mods, &config)
+            .unwrap_err()
+            .to_string()
+            .contains("symlink or reparse"));
+        assert_eq!(fs::read(outside)?, b"opaque mod payload");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "isolated release-mode performance measurement, not a correctness gate"]
+    fn benchmark_path_order_equivalence() {
+        use std::{hint::black_box, time::Instant};
+        let source: Vec<PathBuf> = (0..50_000u64)
+            .map(|i| {
+                let mixed = i
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                PathBuf::from(format!(
+                    "Creator_{:04}/Collection_{:03}/CC_{mixed:016X}.package",
+                    mixed % 3000,
+                    mixed % 71
+                ))
+            })
+            .collect();
+        let mut reference = source.clone();
+        reference.sort_by(|a, b| reference_path_compare(a, b));
+        let mut results = Vec::new();
+        for run in 0..12 {
+            let mut pair = [0.0; 2];
+            for variant in if run % 2 == 0 { [0, 1] } else { [1, 0] } {
+                let mut values = source.clone();
+                let started = Instant::now();
+                if variant == 0 {
+                    values.sort_by(|a, b| reference_path_compare(a, b));
+                } else {
+                    values.sort_by(|a, b| compare_normalized_paths(a, b));
+                }
+                pair[variant] = started.elapsed().as_secs_f64() * 1000.0;
+                assert_eq!(values, reference);
+                black_box(&values);
+            }
+            results.push(pair);
+        }
+        println!(
+            "path_order_50000_pairs_ms={}",
+            serde_json::to_string(&results).unwrap()
+        );
+    }
     #[test]
     fn precedence_sort_is_weakest_to_strongest() {
         let mut candidates = vec![

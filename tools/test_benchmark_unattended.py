@@ -122,7 +122,9 @@ class LinuxMockProcesses:
 class Contracts(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='TS4 contract spaces ')
-        self.root = Path(self.temp.name)
+        # Match the production CLI's canonical path contract. Windows TEMP can
+        # use a short account name (RUNNER~1) that resolve() expands below.
+        self.root = Path(self.temp.name).resolve()
         self.addCleanup(self.temp.cleanup)
         self.artifact = self.root / 'evidence.txt'
         self.artifact.write_text('synthetic image substitute')

@@ -5,12 +5,42 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS OFF)
 
+# Cargo is the sole product-version authority. Reconfigure automatically when
+# the workspace manifest changes; retain the full prerelease string in the PE.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/../Cargo.toml")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../Cargo.toml" _cargo_lines)
+set(_in_workspace_package FALSE)
+foreach(_line IN LISTS _cargo_lines)
+  if(_line MATCHES "^\\[workspace\\.package\\][ \t]*(#.*)?$")
+    set(_in_workspace_package TRUE)
+  elseif(_line MATCHES "^\\[")
+    set(_in_workspace_package FALSE)
+  elseif(_in_workspace_package AND _line MATCHES "^version[ \t]*=[ \t]*\"([^\"]+)\"")
+    set(TS4ACCEL_VERSION "${CMAKE_MATCH_1}")
+  endif()
+endforeach()
+if(NOT TS4ACCEL_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)([-+][0-9A-Za-z.+-]+)?$")
+  message(FATAL_ERROR "Cargo workspace.package.version must be a supported semantic version")
+endif()
+set(TS4ACCEL_VERSION_MAJOR "${CMAKE_MATCH_1}")
+set(TS4ACCEL_VERSION_MINOR "${CMAKE_MATCH_2}")
+set(TS4ACCEL_VERSION_PATCH "${CMAKE_MATCH_3}")
+foreach(_part MAJOR MINOR PATCH)
+  if(TS4ACCEL_VERSION_${_part} GREATER 65535)
+    message(FATAL_ERROR "Cargo version component exceeds the PE version-resource range")
+  endif()
+endforeach()
+set(TS4ACCEL_VERSION_FLAGS "0")
+if(TS4ACCEL_VERSION MATCHES "-")
+  set(TS4ACCEL_VERSION_FLAGS "VS_FF_PRERELEASE")
+endif()
+
 include(FetchContent)
 FetchContent_Declare(
   minhook
   GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
-  GIT_TAG v1.3.4
-  GIT_SHALLOW TRUE
+  GIT_TAG c3fcafdc10146beb5919319d0683e44e3c30d537 # v1.3.4
 )
 FetchContent_MakeAvailable(minhook)
 
@@ -23,6 +53,7 @@ add_library(ts4accel_runtime SHARED
   src/path_policy.cpp
   src/path_policy.h
   src/readonly_open.h
+  src/last_error.h
   src/path_redirect.cpp
   src/path_redirect.h
 )
@@ -30,6 +61,12 @@ add_library(ts4accel_runtime SHARED
 target_compile_definitions(ts4accel_runtime PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(ts4accel_runtime PRIVATE minhook)
 set_target_properties(ts4accel_runtime PROPERTIES OUTPUT_NAME "ts4accel_runtime" PREFIX "")
+
+if(WIN32)
+  enable_language(RC)
+  configure_file(src/runtime_version.rc.in "${CMAKE_CURRENT_BINARY_DIR}/runtime_version.rc" @ONLY)
+  target_sources(ts4accel_runtime PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/runtime_version.rc")
+endif()
 
 
 if(WIN32)
@@ -61,4 +98,33 @@ if(WIN32)
   target_include_directories(ts4accel_cache_policy_tests PRIVATE src)
   target_compile_definitions(ts4accel_cache_policy_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   add_test(NAME generated_package_cache_policy COMMAND ts4accel_cache_policy_tests)
+
+  add_executable(ts4accel_hook_contract_tests
+    tests/hook_contract_tests.cpp
+    src/path_policy.cpp
+    src/cache_policy.cpp
+  )
+  target_include_directories(ts4accel_hook_contract_tests PRIVATE src)
+  target_compile_definitions(ts4accel_hook_contract_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_link_libraries(ts4accel_hook_contract_tests PRIVATE minhook)
+  add_test(NAME production_hook_contracts COMMAND ts4accel_hook_contract_tests)
+
+  add_executable(ts4accel_native_runtime_tests tests/native_runtime_tests.cpp)
+  target_compile_definitions(ts4accel_native_runtime_tests PRIVATE
+    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
+    "TS4ACCEL_EXPECTED_VERSION=\"${TS4ACCEL_VERSION}\""
+    "TS4ACCEL_EXPECTED_VERSION_MAJOR=${TS4ACCEL_VERSION_MAJOR}"
+    "TS4ACCEL_EXPECTED_VERSION_MINOR=${TS4ACCEL_VERSION_MINOR}"
+    "TS4ACCEL_EXPECTED_VERSION_PATCH=${TS4ACCEL_VERSION_PATCH}"
+  )
+  target_link_libraries(ts4accel_native_runtime_tests PRIVATE version)
+  add_dependencies(ts4accel_native_runtime_tests ts4accel_runtime)
+  if(MINGW)
+    target_link_options(ts4accel_native_runtime_tests PRIVATE -municode)
+  endif()
+  foreach(policy observe normalize)
+    add_test(NAME native_dll_${policy}
+      COMMAND ts4accel_native_runtime_tests $<TARGET_FILE:ts4accel_runtime> ${policy})
+    set_tests_properties(native_dll_${policy} PROPERTIES TIMEOUT 45)
+  endforeach()
 endif()

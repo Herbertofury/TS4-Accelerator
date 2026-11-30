@@ -60,6 +60,10 @@ try {
     $Dll = Get-ChildItem -Path $BuildDir -Recurse -Filter 'ts4accel_runtime.dll' | Select-Object -First 1
     if (-not $Dll) { throw 'Runtime DLL build completed but ts4accel_runtime.dll was not found.' }
     Copy-Item $Dll.FullName $Out -Force
+    Invoke-CheckedNative 'python' @('tools/build_receipt.py', '--root', $Root)
+    $Receipt = Get-Content (Join-Path $Out 'BUILD-INFO.json') -Raw | ConvertFrom-Json
+    $RuntimeVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $Out 'ts4accel_runtime.dll')).ProductVersion
+    if ($RuntimeVersion -ne $Receipt.version) { throw 'DLL and CLI version metadata disagree.' }
     Write-Host "Built: $Out"
 }
 finally {

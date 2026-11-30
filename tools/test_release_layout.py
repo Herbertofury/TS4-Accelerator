@@ -1,5 +1,7 @@
 """Exercise shipping package layout with harmless fixture binaries, never game code."""
 import os
+import hashlib
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -25,6 +27,16 @@ class ReleaseLayoutTests(unittest.TestCase):
         (self.root / 'out').mkdir()
         for name in ('ts4accel.exe', 'ts4accel_runtime.dll'):
             (self.root / 'out' / name).write_bytes(b'PACKAGING TEST FIXTURE - NOT EXECUTABLE')
+        source_manifest = self.root / 'out/SOURCE-SHA256SUMS.txt'
+        source_manifest.write_text('synthetic packaging fixture\n', encoding='utf-8')
+        receipt = {'schema': 'ts4accel-development-build-v1', 'version': '0.0.0-test',
+                   'source_commit': '0' * 40, 'game_qualified': False,
+                   'source_manifest_sha256': hashlib.sha256(source_manifest.read_bytes()).hexdigest(),
+                   'binaries': {}}
+        for name in ('ts4accel.exe', 'ts4accel_runtime.dll'):
+            data = (self.root / 'out' / name).read_bytes()
+            receipt['binaries']['out/' + name] = {'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+        (self.root / 'out/BUILD-INFO.json').write_text(json.dumps(receipt), encoding='utf-8')
 
     def package(self, name):
         return subprocess.run([PWSH, '-NoProfile', '-File',
@@ -38,7 +50,8 @@ class ReleaseLayoutTests(unittest.TestCase):
             names = set(archive.namelist())
         for name in ('out/ts4accel.exe', 'out/ts4accel_runtime.dll', 'scripts/start.ps1',
                      'scripts/benchmark-launch.ps1', 'scripts/safety-audit.ps1',
-                     'tools/benchmark_unattended.py', 'docs/UNATTENDED_BENCHMARK.md', 'SHA256SUMS.txt'):
+                     'tools/benchmark_unattended.py', 'docs/UNATTENDED_BENCHMARK.md', 'SHA256SUMS.txt',
+                     'out/BUILD-INFO.json', 'out/SOURCE-SHA256SUMS.txt'):
             self.assertIn(name, names)
         self.assertFalse(any('__pycache__' in name or name.endswith('.pyc') for name in names))
 
@@ -53,6 +66,18 @@ class ReleaseLayoutTests(unittest.TestCase):
     def test_path_traversal_name_is_rejected(self):
         self.assertNotEqual(self.package('../outside').returncode, 0)
         self.assertFalse((self.root / 'outside').exists())
+
+    def test_swapped_binary_is_rejected_before_staging(self):
+        (self.root / 'out/ts4accel_runtime.dll').write_bytes(b'Different DLL')
+        result = self.package('swapped')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Build identity verification failed', result.stdout + result.stderr)
+        self.assertFalse((self.root / 'release/swapped').exists())
+
+    def test_missing_source_receipt_is_rejected_before_staging(self):
+        (self.root / 'out/SOURCE-SHA256SUMS.txt').unlink()
+        self.assertNotEqual(self.package('missing').returncode, 0)
+        self.assertFalse((self.root / 'release/missing').exists())
 
 @unittest.skipUnless(PWSH, 'PowerShell is required for native-exit gate execution')
 class NativeExitGateTests(unittest.TestCase):

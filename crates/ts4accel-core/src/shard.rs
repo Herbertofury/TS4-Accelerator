@@ -426,6 +426,19 @@ pub fn build_shadow(
     safety: &SafetyPolicy,
     options: &BuildOptions,
 ) -> Result<BuildReport> {
+    build_shadow_with_source_check(report, workspace, safety, options, || Ok(()))
+}
+
+/// Build with an authoritative caller-owned configuration/inventory check at
+/// publication boundaries. The original API remains available for callers that
+/// own their source snapshot by other means.
+pub fn build_shadow_with_source_check(
+    report: &ScanReport,
+    workspace: &Workspace,
+    safety: &SafetyPolicy,
+    options: &BuildOptions,
+    mut check_sources: impl FnMut() -> Result<()>,
+) -> Result<BuildReport> {
     validate_build_options(options)?;
     workspace.create(safety)?;
     recover_shadow_transaction(workspace, safety)?;
@@ -473,11 +486,12 @@ pub fn build_shadow(
                 .map(|unit| unit.source_indices.len())
                 .sum::<usize>();
             safety.assert_write_target(&load_order_proof_path)?;
+            crate::scanner::verify_source_metadata_unchanged(report)?;
+            check_sources()?;
             write_if_changed(
                 &load_order_proof_path,
                 &serde_json::to_vec_pretty(&load_order_proof)?,
             )?;
-            crate::scanner::verify_source_metadata_unchanged(report)?;
             let build_report = BuildReport {
                 source_package_count: report.packages.len(),
                 output_package_count: plan.output_package_count,
@@ -501,6 +515,7 @@ pub fn build_shadow(
                 options,
                 &plan,
                 &build_report,
+                &mut check_sources,
             )?;
             return Ok(build_report);
         }
@@ -607,6 +622,26 @@ pub fn build_shadow(
     let old_shadow_root = workspace.root.join("shadow.old");
     safety.assert_write_target(&active_shadow_root)?;
     safety.assert_write_target(&old_shadow_root)?;
+    let previous_state = [
+        "last-plan.json",
+        "load-order-proof.json",
+        "shadow-seal.json",
+    ]
+    .into_iter()
+    .map(|name| {
+        let path = workspace.state.join(name);
+        safety.assert_write_target(&path)?;
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error).context("read previous shadow publication state"),
+        };
+        Ok((path, bytes))
+    })
+    .collect::<Result<Vec<_>>>()?;
+    // The complete source set/configuration must still match after shard I/O
+    // and immediately before publishing a new active generation.
+    check_sources()?;
     if old_shadow_root.exists() {
         fs::remove_dir_all(&old_shadow_root)?;
     }
@@ -663,6 +698,7 @@ pub fn build_shadow(
             options,
             &plan,
             &build_report,
+            &mut check_sources,
         )?;
         Ok(build_report)
     })();
@@ -675,14 +711,32 @@ pub fn build_shadow(
             Ok(build_report)
         }
         Err(error) => {
-            let _ = fs::remove_dir_all(&active_shadow_root);
-            if old_shadow_root.exists() {
-                fs::rename(&old_shadow_root, &active_shadow_root).with_context(|| {
-                    format!(
-                        "roll back shadow after state commit failure: {}",
-                        active_shadow_root.display()
-                    )
-                })?;
+            let rollback = (|| -> Result<()> {
+                fs::remove_dir_all(&active_shadow_root)?;
+                if old_shadow_root.exists() {
+                    fs::rename(&old_shadow_root, &active_shadow_root)?;
+                }
+                for (path, bytes) in previous_state {
+                    safety.assert_write_target(&path)?;
+                    if let Some(bytes) = bytes {
+                        write_if_changed(&path, &bytes)?;
+                    } else {
+                        match fs::remove_file(&path) {
+                            Ok(()) => {}
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                            Err(error) => {
+                                return Err(error)
+                                    .context("remove rejected shadow publication state")
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            })();
+            if let Err(rollback_error) = rollback {
+                return Err(error.context(format!(
+                    "shadow publication failed and rollback could not be completed: {rollback_error:#}"
+                )));
             }
             Err(error).context("finalize verified shadow transaction")
         }
@@ -696,6 +750,7 @@ fn write_shadow_seal(
     options: &BuildOptions,
     plan: &ShardPlan,
     report: &BuildReport,
+    check_sources: &mut impl FnMut() -> Result<()>,
 ) -> Result<()> {
     let resource_cfg_path = workspace.shadow_mods.join("Resource.cfg");
     let resource_cfg = fs::read(&resource_cfg_path).with_context(|| {
@@ -727,6 +782,7 @@ fn write_shadow_seal(
     };
     let seal_path = workspace.state.join("shadow-seal.json");
     safety.assert_write_target(&seal_path)?;
+    check_sources()?;
     write_if_changed(&seal_path, &serde_json::to_vec_pretty(&seal)?)?;
     Ok(())
 }

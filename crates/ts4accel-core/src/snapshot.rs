@@ -67,6 +67,18 @@ pub fn compile_resource_snapshot(
     workspace: &Workspace,
     safety: &SafetyPolicy,
 ) -> Result<CompiledSnapshotReport> {
+    compile_resource_snapshot_with_source_check(report, workspace, safety, || Ok(()))
+}
+
+/// Publish the active snapshot only after a caller-owned source/configuration
+/// check. A rejected candidate may remain in the content-addressed cache, but
+/// cannot replace the previously active snapshot pointer.
+pub fn compile_resource_snapshot_with_source_check(
+    report: &ScanReport,
+    workspace: &Workspace,
+    safety: &SafetyPolicy,
+    mut check_sources: impl FnMut() -> Result<()>,
+) -> Result<CompiledSnapshotReport> {
     workspace.create(safety)?;
     let snapshots_dir = workspace.cache.join("snapshots");
     safety.assert_write_target(&snapshots_dir)?;
@@ -111,6 +123,7 @@ pub fn compile_resource_snapshot(
     let active = workspace.state.join("active-snapshot.json");
     safety.assert_write_target(&active)?;
     let active_bytes = serde_json::to_vec_pretty(&report)?;
+    check_sources()?;
     write_if_changed(&active, &active_bytes)?;
     prune_snapshots(&snapshots_dir, &path, 4)?;
     Ok(report)

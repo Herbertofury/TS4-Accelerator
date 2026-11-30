@@ -1,3 +1,18 @@
+# 0.7.1-dev.1 — 2026-11-30 development checkpoint
+
+- Restored the complete verified Cargo 0.7.0 source before new development; preserved exact recovery evidence.
+- Added mandatory complete source/configuration freshness guards at preparation, publication and suspended resume, with Windows known-file leases and rollback of prior generated metadata on rejected publication.
+- Added allocation-free equivalent ASCII path ordering; retained Unicode fallback and original precedence semantics. Measured only the comparator workload, not game loading.
+- Preserved Windows LastError across all six production file hooks and original-request retries, including successful calls that clear or retain the prior error.
+- Added actual-DLL native fixtures, concurrent production-hook contracts and Cargo-derived native version metadata.
+- Added bounded read-only PE analysis of the executable/Simulation pair.
+- Fixed the Windows short-path test fixture, pinned build inputs and added source/binary receipts plus package identity checks.
+- Public release and actual Sims 4 performance remain pending exact-build game acceptance; no engine rewrite, unsupported private hook, resource deletion or fabricated benchmark was introduced.
+
+## Historical changelog
+
+The entries below refer to their original checkpoints. Historical timing and qualification statements do not apply automatically to 0.7.1-dev.1.
+
 ## 2026-10-11 — v8.4 recovery development candidate
 
 - Full Linux Rust compilation/lint/tests and release build; Rust 1.85 minimum validated against the committed lockfile.

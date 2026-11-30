@@ -1,22 +1,25 @@
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
 use game_build::inspect_game_build;
+use launch_freshness::{ConfigurationSnapshot, LaunchFreshness, SourceFreshness};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use ts4accel_core::atomic::write_if_changed;
 use ts4accel_core::{
-    build_shadow, compile_resource_snapshot, inventory_from_report, load_active_resource_snapshot,
-    load_active_resource_snapshot_expected, load_sealed_shadow, prewarm_package_indexes,
-    refresh_journal_checkpoint, scan_package_inventory, try_reuse_manifest_from_journal,
-    validate_snapshot, verify_inventory_metadata_unchanged, verify_journal_fence,
-    verify_source_metadata_unchanged, BuildOptions, BuildReport, CompiledSnapshotReport,
-    JournalFence, JournalFenceResult, JournalWarmReuse, ManifestDb, ResourceConfig, SafetyPolicy,
-    ScanOptions, WarmManifestSummary, Workspace, WorkspaceLock,
+    build_shadow_with_source_check, compile_resource_snapshot_with_source_check,
+    load_active_resource_snapshot, load_active_resource_snapshot_expected, load_sealed_shadow,
+    prewarm_package_indexes, refresh_journal_checkpoint, scan_package_inventory,
+    try_reuse_manifest_from_journal, validate_snapshot, verify_journal_fence, BuildOptions,
+    BuildReport, CompiledSnapshotReport, JournalFence, JournalFenceResult, JournalWarmReuse,
+    ManifestDb, ResourceConfig, SafetyPolicy, ScanOptions, WarmManifestSummary, Workspace,
+    WorkspaceLock,
 };
 
+mod binary_report;
 mod game_build;
+mod launch_freshness;
 #[cfg(any(windows, test))]
 mod process_wait;
 #[cfg(any(windows, test))]
@@ -39,6 +42,11 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Command {
+    /// Inspect game/Simulation PE metadata and hashes without loading either binary.
+    AnalyzeGame {
+        #[arg(long)]
+        game: PathBuf,
+    },
     Doctor {
         #[arg(long)]
         mods: Option<PathBuf>,
@@ -156,6 +164,13 @@ struct LaunchPreparationDiagnostics {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
+        Command::AnalyzeGame { game } => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&binary_report::run(&game)?)?
+            );
+            Ok(())
+        }
         Command::Doctor {
             mods,
             game,
@@ -189,7 +204,7 @@ fn main() -> Result<()> {
             full_hash,
         } => {
             let state = prepare(&mods, workspace, resource_cfg.as_deref(), full_hash, &[])?;
-            let report = build_shadow(
+            let report = build_shadow_with_source_check(
                 &state.report,
                 &state.workspace,
                 &state.safety,
@@ -200,9 +215,12 @@ fn main() -> Result<()> {
                     min_packages_per_shard,
                     verify: true,
                 },
+                || state.sources.verify_unchanged().map(|_| ()),
             )?;
-            let unchanged = verify_source_metadata_unchanged(&state.report)?;
-            println!("Source safety check: {unchanged} package files remained unchanged");
+            let unchanged = state.sources.verify_unchanged()?;
+            println!(
+                "Source safety check: {unchanged} packages and Resource.cfg remained unchanged"
+            );
             println!(
                 "Built {} accelerator packages from {} source packages",
                 report.output_package_count, report.source_package_count
@@ -349,7 +367,7 @@ fn main() -> Result<()> {
                 &game_build.profile_id,
                 &cache_policy,
                 &game_args,
-                state.journal_fence,
+                state.freshness,
             )
         }
         Command::InspectSnapshot { snapshot } => {
@@ -385,6 +403,7 @@ struct Environment {
     workspace: Workspace,
     safety: SafetyPolicy,
     resource_cfg: ResourceConfig,
+    configuration: ConfigurationSnapshot,
     lock: WorkspaceLock,
 }
 
@@ -398,7 +417,7 @@ struct PreparedLaunch {
     source_files_checked: usize,
     warm_fast_path: bool,
     source_verification: String,
-    journal_fence: Option<(PathBuf, JournalFence)>,
+    freshness: LaunchFreshness,
 }
 
 struct Prepared {
@@ -407,6 +426,7 @@ struct Prepared {
     _lock: WorkspaceLock,
     report: ts4accel_core::ScanReport,
     snapshot: CompiledSnapshotReport,
+    sources: SourceFreshness,
 }
 
 fn initialize_environment(
@@ -419,7 +439,11 @@ fn initialize_environment(
         bail!("Mods directory does not exist: {}", mods.display());
     }
     let canonical_mods = fs::canonicalize(mods)?;
+    let (resource_cfg, configuration) = ConfigurationSnapshot::load(&canonical_mods, resource_cfg)?;
     let mut protected_roots = vec![canonical_mods.clone()];
+    if let Some(path) = &resource_cfg.source {
+        protected_roots.push(path.clone());
+    }
     if let Some(sims_documents_root) = canonical_mods.parent() {
         protected_roots.push(sims_documents_root.to_path_buf());
     }
@@ -435,16 +459,12 @@ fn initialize_environment(
     workspace.create(&safety)?;
     let lock = WorkspaceLock::acquire(&workspace, &safety)?;
     WorkspaceLock::assert_no_live_game(&workspace, &safety)?;
-    let cfg_path = resource_cfg.map(PathBuf::from).or_else(|| {
-        let candidate = canonical_mods.join("Resource.cfg");
-        candidate.exists().then_some(candidate)
-    });
-    let resource_cfg = ResourceConfig::load(cfg_path.as_deref())?;
     Ok(Environment {
         canonical_mods,
         workspace,
         safety,
         resource_cfg,
+        configuration,
         lock,
     })
 }
@@ -494,6 +514,19 @@ fn prepare_launch(
                             fence,
                             records_scanned: fence_records,
                         } => {
+                            let db = ManifestDb::open(
+                                environment.workspace.state.join("manifest.sqlite"),
+                            )?;
+                            let inventory = db.load_inventory(&environment.canonical_mods)?;
+                            anyhow::ensure!(
+                                db.match_inventory(&inventory)?.as_ref() == Some(&summary),
+                                "journal checkpoint no longer matches the stored source inventory; retry preparation"
+                            );
+                            let sources = SourceFreshness::new(
+                                inventory,
+                                environment.resource_cfg,
+                                environment.configuration,
+                            )?;
                             return Ok(PreparedLaunch {
                                 canonical_mods: environment.canonical_mods,
                                 workspace: environment.workspace,
@@ -504,10 +537,10 @@ fn prepare_launch(
                                 source_files_checked: summary.package_count,
                                 warm_fast_path: true,
                                 source_verification: format!(
-                                    "NTFS file-and-directory journal certificate; {} records examined across two preparation fences; suspended-process fence pending",
+                                    "NTFS identity/journal checks ({} records), complete inventory and exact Resource.cfg; mandatory suspended-process recheck pending",
                                     records_scanned.saturating_add(fence_records)
                                 ),
-                                journal_fence: Some((checkpoint_path, fence)),
+                                freshness: LaunchFreshness::new(sources, Some((checkpoint_path, fence))),
                             });
                         }
                         JournalFenceResult::Dirty(reason)
@@ -516,9 +549,7 @@ fn prepare_launch(
                         }
                     }
                 }
-                println!(
-                    "NTFS journal certificate was clean, but the sealed snapshot/shadow did not match; falling back"
-                );
+                println!("NTFS shortcut did not supply a current sealed launch; checking the full inventory");
             }
             JournalWarmReuse::Dirty(reason) => {
                 println!("NTFS journal detected a relevant Mods change: {reason}");
@@ -528,9 +559,6 @@ fn prepare_launch(
             }
         }
 
-        // Portable v8.1 fallback: discover package names and verify each strong
-        // identity. This is slower than the journal certificate but remains the
-        // correctness path on non-NTFS, network, mounted, or restricted volumes.
         let inventory =
             scan_package_inventory(&environment.canonical_mods, &environment.resource_cfg)?;
         let db = ManifestDb::open(environment.workspace.state.join("manifest.sqlite"))?;
@@ -549,38 +577,13 @@ fn prepare_launch(
                 options,
             )?;
             if let (Some(snapshot), Some(build)) = (snapshot, shadow) {
-                let source_files_checked = verify_inventory_metadata_unchanged(&inventory)?;
-                let checkpoint_refreshed = match refresh_journal_checkpoint(
-                    &checkpoint_path,
-                    &inventory,
-                    &summary,
-                    &environment.resource_cfg,
-                ) {
-                    Ok(Some(report)) => {
-                        println!(
-                            "Created NTFS no-change certificate for {} packages and {} directories at USN {}",
-                            report.package_files, report.directories, report.next_usn
-                        );
-                        true
-                    }
-                    Ok(None) => false,
-                    Err(error) => {
-                        eprintln!(
-                            "Warning: optional NTFS journal checkpoint was not refreshed: {error:#}"
-                        );
-                        false
-                    }
-                };
-                let journal_fence = if checkpoint_refreshed {
-                    acquire_journal_launch_fence(
-                        &checkpoint_path,
-                        &environment.canonical_mods,
-                        &environment.resource_cfg,
-                    )?
-                    .map(|fence| (checkpoint_path.clone(), fence))
-                } else {
-                    None
-                };
+                let sources = SourceFreshness::new(
+                    inventory,
+                    environment.resource_cfg,
+                    environment.configuration,
+                )?;
+                let source_files_checked = sources.inventory().packages.len();
+                let journal_fence = refresh_launch_fence(&checkpoint_path, &sources, &summary)?;
                 return Ok(PreparedLaunch {
                     canonical_mods: environment.canonical_mods,
                     workspace: environment.workspace,
@@ -590,28 +593,25 @@ fn prepare_launch(
                     build,
                     source_files_checked,
                     warm_fast_path: true,
-                    source_verification: if journal_fence.is_some() {
-                        "per-package strong identity fallback plus pending suspended-process NTFS fence"
-                            .to_string()
-                    } else {
-                        "per-package strong identity fallback".to_string()
-                    },
-                    journal_fence,
+                    source_verification: "per-package identity, complete inventory and exact Resource.cfg; mandatory suspended-process recheck pending".to_string(),
+                    freshness: LaunchFreshness::new(sources, journal_fence),
                 });
             }
         }
         println!("Warm launch cache miss: running the full verified incremental preparation path");
     } else {
-        println!(
-            "Full-hash launch requested: bypassing the NTFS journal and file-ID/USN fast paths"
-        );
+        println!("Full-hash launch requested: bypassing NTFS identity-based source reuse");
     }
 
-    let checkpoint_resource_cfg = environment.resource_cfg.clone();
     let state = prepare_environment(environment, full_hash)?;
-    let build = build_shadow(&state.report, &state.workspace, &state.safety, options)?;
-    let source_files_checked = verify_source_metadata_unchanged(&state.report)?;
-    let inventory = inventory_from_report(&state.report);
+    let build = build_shadow_with_source_check(
+        &state.report,
+        &state.workspace,
+        &state.safety,
+        options,
+        || state.sources.verify_unchanged().map(|_| ()),
+    )?;
+    let source_files_checked = state.sources.verify_unchanged()?;
     let summary = WarmManifestSummary {
         manifest_identity: state.snapshot.manifest_identity.clone(),
         package_count: state.report.packages.len(),
@@ -619,38 +619,12 @@ fn prepare_launch(
         passthrough_count: state.report.passthrough_count,
         total_resources: state.report.total_resources,
     };
-    let checkpoint_path = state
-        .workspace
-        .state
-        .join("ntfs-change-journal-checkpoint.bin");
-    let checkpoint_refreshed = match refresh_journal_checkpoint(
-        &checkpoint_path,
-        &inventory,
-        &summary,
-        &checkpoint_resource_cfg,
-    ) {
-        Ok(Some(report)) => {
-            println!(
-                "Created NTFS no-change certificate for {} packages and {} directories at USN {}",
-                report.package_files, report.directories, report.next_usn
-            );
-            true
-        }
-        Ok(None) => false,
-        Err(error) => {
-            eprintln!("Warning: optional NTFS journal checkpoint was not refreshed: {error:#}");
-            false
-        }
-    };
-    let journal_fence = if checkpoint_refreshed {
-        acquire_journal_launch_fence(
-            &checkpoint_path,
-            &state.report.mods_dir,
-            &checkpoint_resource_cfg,
-        )?
-        .map(|fence| (checkpoint_path.clone(), fence))
-    } else {
+    let journal_fence = if full_hash {
+        // Full-hash inventories must not be certified by comparing them with
+        // unrelated NTFS token strings. The mandatory full check stays armed.
         None
+    } else {
+        refresh_launch_fence(&checkpoint_path, &state.sources, &summary)?
     };
     Ok(PreparedLaunch {
         canonical_mods: state.report.mods_dir.clone(),
@@ -661,28 +635,65 @@ fn prepare_launch(
         build,
         source_files_checked,
         warm_fast_path: false,
-        source_verification: if journal_fence.is_some() {
-            "full incremental scan, post-build strong identity check, and pending suspended-process NTFS fence"
-                .to_string()
+        source_verification: if full_hash {
+            "full content hashes, complete inventory and exact Resource.cfg; mandatory suspended-process recheck pending".to_string()
         } else {
-            "full incremental scan plus post-build strong identity fence".to_string()
+            "incremental scan, complete inventory and exact Resource.cfg; mandatory suspended-process recheck pending".to_string()
         },
-        journal_fence,
+        freshness: LaunchFreshness::new(state.sources, journal_fence),
     })
 }
 
-fn acquire_journal_launch_fence(
+fn refresh_launch_fence(
     checkpoint_path: &Path,
-    canonical_mods: &Path,
-    resource_cfg: &ResourceConfig,
-) -> Result<Option<JournalFence>> {
-    match try_reuse_manifest_from_journal(checkpoint_path, canonical_mods, resource_cfg)? {
-        JournalWarmReuse::Clean { fence, .. } => Ok(Some(fence)),
+    sources: &SourceFreshness,
+    summary: &WarmManifestSummary,
+) -> Result<Option<(PathBuf, JournalFence)>> {
+    match refresh_journal_checkpoint(
+        checkpoint_path,
+        sources.inventory(),
+        summary,
+        sources.resource_cfg(),
+    ) {
+        Ok(Some(report)) => println!(
+            "Created NTFS checkpoint for {} packages and {} directories at USN {}",
+            report.package_files, report.directories, report.next_usn
+        ),
+        Ok(None) => {
+            // None can mean an unavailable journal OR a changed inventory. The
+            // latter must never be mistaken for permission to launch old output.
+            sources.verify_unchanged()?;
+            println!("No NTFS checkpoint; complete suspended-process source verification remains mandatory");
+            return Ok(None);
+        }
+        Err(error) => {
+            sources.verify_unchanged()?;
+            eprintln!("NTFS checkpoint unavailable; complete suspended-process source verification remains mandatory: {error:#}");
+            return Ok(None);
+        }
+    }
+    match try_reuse_manifest_from_journal(
+        checkpoint_path,
+        &sources.inventory().mods_dir,
+        sources.resource_cfg(),
+    )? {
+        JournalWarmReuse::Clean {
+            summary: observed,
+            fence,
+            ..
+        } => {
+            anyhow::ensure!(
+                observed == *summary,
+                "NTFS checkpoint summary changed while arming launch"
+            );
+            Ok(Some((checkpoint_path.to_path_buf(), fence)))
+        }
         JournalWarmReuse::Dirty(reason) => {
             bail!("Mods changed after the NTFS checkpoint was created: {reason}")
         }
         JournalWarmReuse::Unsupported(reason) => {
-            eprintln!("Warning: could not arm the optional suspended-process NTFS fence: {reason}");
+            sources.verify_unchanged()?;
+            eprintln!("NTFS fence unavailable; complete suspended-process source verification remains mandatory: {reason}");
             Ok(None)
         }
     }
@@ -706,16 +717,22 @@ fn prepare_environment(environment: Environment, full_hash: bool) -> Result<Prep
         workspace,
         safety,
         resource_cfg,
+        configuration,
         lock,
     } = environment;
+    let inventory = scan_package_inventory(&canonical_mods, &resource_cfg)?;
+    let mut sources = SourceFreshness::new(inventory, resource_cfg, configuration)?;
     let mut db = ManifestDb::open(workspace.state.join("manifest.sqlite"))?;
     let cache = db.load_cache_with_repairs()?;
     let scan = cache.scan(ScanOptions {
         mods_dir: canonical_mods,
-        resource_cfg,
+        resource_cfg: sources.resource_cfg().clone(),
         full_hash,
         cache: None,
     })?;
+    // No manifest/snapshot publication before the scan has been checked against
+    // the leased source set and the exact configuration used to discover it.
+    sources.adopt_scan(scan.report())?;
     let repair_stats = db.update_scan_with_repairs(&scan)?;
     let manifest_stats = repair_stats.manifest;
     let report = scan.into_report();
@@ -726,10 +743,16 @@ fn prepare_environment(environment: Environment, full_hash: bool) -> Result<Prep
     let snapshot = if manifest_unchanged {
         match load_active_resource_snapshot(&report, &workspace, &safety)? {
             Some(snapshot) => snapshot,
-            None => compile_resource_snapshot(&report, &workspace, &safety)?,
+            None => {
+                compile_resource_snapshot_with_source_check(&report, &workspace, &safety, || {
+                    sources.verify_unchanged().map(|_| ())
+                })?
+            }
         }
     } else {
-        compile_resource_snapshot(&report, &workspace, &safety)?
+        compile_resource_snapshot_with_source_check(&report, &workspace, &safety, || {
+            sources.verify_unchanged().map(|_| ())
+        })?
     };
     let summary = ScanSummary {
         mods_dir: report.mods_dir.clone(),
@@ -770,6 +793,7 @@ fn prepare_environment(environment: Environment, full_hash: bool) -> Result<Prep
         _lock: lock,
         report,
         snapshot,
+        sources,
     })
 }
 
@@ -833,7 +857,7 @@ fn launch_game(
     game_build_id: &str,
     cache_policy: &str,
     game_args: &[String],
-    journal_fence: Option<(PathBuf, JournalFence)>,
+    freshness: LaunchFreshness,
 ) -> Result<()> {
     windows_launch::launch_suspended_and_inject(
         game,
@@ -842,7 +866,7 @@ fn launch_game(
         game_build_id,
         cache_policy,
         game_args,
-        journal_fence,
+        freshness,
     )
 }
 
@@ -854,7 +878,7 @@ fn launch_game(
     _game_build_id: &str,
     _cache_policy: &str,
     _game_args: &[String],
-    _journal_fence: Option<(PathBuf, JournalFence)>,
+    _freshness: LaunchFreshness,
 ) -> Result<()> {
     bail!("launch and injection are Windows-only; scan/build/verify remain cross-platform")
 }

@@ -1,3 +1,4 @@
+use crate::launch_freshness::LaunchFreshness;
 use crate::process_wait::{finite_wait_millis, require_signaled};
 use anyhow::{bail, Context, Result};
 use std::ffi::{c_void, OsStr};
@@ -9,7 +10,6 @@ use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use ts4accel_core::{commit_journal_fence, verify_journal_fence, JournalFence, JournalFenceResult};
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE};
 use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
@@ -31,7 +31,7 @@ pub fn launch_suspended_and_inject(
     game_build_id: &str,
     cache_policy: &str,
     arguments: &[String],
-    journal_fence: Option<(PathBuf, JournalFence)>,
+    freshness: LaunchFreshness,
 ) -> Result<()> {
     let crate::RuntimeConfig {
         real_mods,
@@ -120,40 +120,14 @@ pub fn launch_suspended_and_inject(
                 &session_id,
                 RUNTIME_READY_TIMEOUT.saturating_sub(injection_start.elapsed()),
             )?;
-            let clean_journal_fence = if let Some((checkpoint_path, fence)) = journal_fence {
-                match verify_journal_fence(fence)? {
-                    JournalFenceResult::Clean {
-                        fence,
-                        records_scanned,
-                    } => {
-                        println!(
-                            "Final suspended-process NTFS fence passed ({} records examined)",
-                            records_scanned
-                        );
-                        Some((checkpoint_path, fence))
-                    }
-                    JournalFenceResult::Dirty(reason) | JournalFenceResult::Unsupported(reason) => {
-                        bail!(
-                            "final NTFS fence refused to resume TS4 because source Mods could not be proven unchanged: {reason}"
-                        );
-                    }
-                }
-            } else {
-                None
-            };
+            let verified_sources = freshness.verify_before_resume()?;
             // Resume immediately after the final proof. Advancing the optional
             // checkpoint is intentionally deferred until after ResumeThread so
             // checkpoint I/O cannot widen the proof-to-resume race window.
             if ResumeThread(process.hThread) == u32::MAX {
                 bail!("ResumeThread failed with error {}", GetLastError());
             }
-            if let Some((checkpoint_path, fence)) = clean_journal_fence {
-                if let Err(error) = commit_journal_fence(&checkpoint_path, fence) {
-                    eprintln!(
-                        "Warning: final NTFS fence was clean, but its optional checkpoint could not be advanced: {error:#}"
-                    );
-                }
-            }
+            verified_sources.commit_after_resume();
             println!(
                 "Launched TS4 Accelerator process PID {} with runtime hooks confirmed",
                 process.dwProcessId

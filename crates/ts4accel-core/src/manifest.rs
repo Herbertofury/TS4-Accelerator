@@ -1,12 +1,13 @@
 use crate::identity::ManifestIdentityHasher;
 use crate::scanner::{
-    scan_packages, CachedPackageParse, PackageInventory, PackageRecord, ScanOptions, ScanReport,
+    scan_packages, CachedPackageParse, PackageInventory, PackageInventoryRecord, PackageRecord,
+    ScanOptions, ScanReport,
 };
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ManifestUpdateStats {
@@ -221,6 +222,66 @@ impl ManifestDb {
             );
         }
         Ok(RepairableParseCache { cache, rejected })
+    }
+
+    /// Load the source inventory without deserializing cached DBPF indexes.
+    /// This is a stored expectation, not evidence that the source is unchanged.
+    /// Callers must compare its summary with the sealed output and revalidate
+    /// the complete live inventory before using those outputs.
+    pub fn load_inventory(&self, canonical_mods: &Path) -> Result<PackageInventory> {
+        anyhow::ensure!(
+            canonical_mods.is_absolute(),
+            "manifest inventory root must be absolute"
+        );
+        let mut statement = self.connection.prepare(
+            "SELECT canonical_path, relative_path, priority, rule_ordinal, load_sequence, \
+             size_bytes, modified_ns, integrity_token FROM packages ORDER BY load_sequence ASC",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut packages = Vec::new();
+        while let Some(row) = rows.next()? {
+            let canonical_path = PathBuf::from(row.get::<_, String>(0)?);
+            let relative_path = PathBuf::from(row.get::<_, String>(1)?);
+            anyhow::ensure!(
+                !relative_path.as_os_str().is_empty()
+                    && relative_path
+                        .components()
+                        .all(|part| matches!(part, Component::Normal(_)))
+                    && canonical_path == canonical_mods.join(&relative_path),
+                "manifest package path does not belong to the expected Mods root: {}",
+                canonical_path.display()
+            );
+            let load_sequence =
+                u64::try_from(row.get::<_, i64>(4)?).context("invalid manifest load sequence")?;
+            anyhow::ensure!(
+                load_sequence == packages.len() as u64,
+                "manifest load sequence is not contiguous and unique"
+            );
+            let integrity_token = row.get::<_, String>(7)?;
+            anyhow::ensure!(
+                integrity_token.starts_with("blake3:") || integrity_token.starts_with("ntfs-usn:"),
+                "manifest source identity is missing or unsupported"
+            );
+            packages.push(PackageInventoryRecord {
+                canonical_path,
+                relative_path,
+                priority: row.get(2)?,
+                rule_ordinal: usize::try_from(row.get::<_, i64>(3)?)
+                    .context("invalid manifest rule ordinal")?,
+                load_sequence,
+                size_bytes: u64::try_from(row.get::<_, i64>(5)?)
+                    .context("invalid manifest package size")?,
+                modified_ns: row
+                    .get::<_, String>(6)?
+                    .parse()
+                    .context("invalid manifest modification time")?,
+                integrity_token,
+            });
+        }
+        Ok(PackageInventory {
+            mods_dir: canonical_mods.to_path_buf(),
+            packages,
+        })
     }
 
     pub fn match_inventory(
@@ -774,6 +835,54 @@ mod tests {
             summary.manifest_identity,
             compute_manifest_identity(&report)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn stored_inventory_is_scoped_to_the_expected_root_without_decoding_indexes() -> Result<()> {
+        let temp = tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let mut report = sample_report();
+        report.mods_dir = root.clone();
+        report.packages[0].canonical_path = root.join("Test.package");
+        let mut db = ManifestDb::open(temp.path().join("manifest.sqlite"))?;
+        db.update_scan(&report)?;
+        db.connection
+            .execute("UPDATE packages SET parsed_blob=x'00'", [])?;
+        assert_eq!(db.load_inventory(&root)?, inventory_for(&report));
+        assert!(db.load_inventory(&root.join("different-mods")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn stored_inventory_rejects_corrupt_paths_numbers_and_identity() -> Result<()> {
+        let temp = tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let mut report = sample_report();
+        report.mods_dir = root.clone();
+        report.packages[0].canonical_path = root.join("Test.package");
+        for (index, change) in [
+            "relative_path='../Test.package'",
+            "relative_path=''",
+            "rule_ordinal=-1",
+            "load_sequence=1",
+            "load_sequence=-1",
+            "size_bytes=-1",
+            "modified_ns='not-a-time'",
+            "integrity_token=''",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut db = ManifestDb::open(temp.path().join(format!("manifest-{index}.sqlite")))?;
+            db.update_scan(&report)?;
+            db.connection
+                .execute(&format!("UPDATE packages SET {change}"), [])?;
+            assert!(
+                db.load_inventory(&root).is_err(),
+                "accepted corrupt row: {change}"
+            );
+        }
         Ok(())
     }
 
