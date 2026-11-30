@@ -29,6 +29,22 @@ reads and retries the original flags if that attempt fails. The first-use log
 messages remain synchronous and bounded; their cost is a measurement target,
 not an established cause of game stutter.
 
+## Suspended startup
+
+The launcher keeps the primary game thread suspended through runtime readiness
+and final source proof. A freshly created Windows process may not yet map the
+system loader needed for the verified DLL-load call. The owned minimal-thread
+bootstrap initializes loader state, then the launcher repeats its full image
+identity, address-range and code-byte checks. It does not substitute the local
+process's function address for an unverified remote address.
+
+Primary-thread suspension does not prevent normal loader and DLL/TLS
+initialization. Microsoft documents these
+[remote-thread side effects](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createremotethread).
+The synthetic startup test checks readiness before its application body; exact
+game qualification must also examine game-owned initialization and any earlier
+mod-file access. No claim of compatibility follows from bootstrap success alone.
+
 ## Source freshness and publication
 
 Preparation captures Resource.cfg bytes, source identities, complete package

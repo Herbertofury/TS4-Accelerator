@@ -1,5 +1,6 @@
 use crate::launch_freshness::LaunchFreshness;
 use crate::process_wait::{finite_wait_millis, require_signaled};
+use crate::windows_system_export::LoaderResolution;
 use anyhow::{bail, Context, Result};
 use std::ffi::{c_void, OsStr};
 use std::fs;
@@ -11,14 +12,18 @@ use std::ptr::{null, null_mut};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE};
-use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
+use windows_sys::Win32::System::Diagnostics::Debug::{
+    FlushInstructionCache, ReadProcessMemory, WriteProcessMemory,
+};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Memory::{
-    VirtualAllocEx, VirtualFreeEx, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE,
+    VirtualAllocEx, VirtualFreeEx, VirtualProtectEx, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE,
+    PAGE_EXECUTE_READ, PAGE_READWRITE,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, CreateRemoteThread, ResumeThread, TerminateProcess, WaitForSingleObject,
-    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION, STARTUPINFOW,
+    CreateProcessW, CreateRemoteThread, GetExitCodeThread, ResumeThread, TerminateProcess,
+    WaitForSingleObject, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION,
+    STARTUPINFOW,
 };
 
 const RUNTIME_READY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -219,12 +224,36 @@ unsafe fn inject_dll(process: HANDLE, runtime_dll: &Path, timeout: Duration) -> 
             bail!("GetProcAddress(LoadLibraryW) failed");
         };
 
-        let remote_loader = crate::windows_system_export::resolve_loader_address(
+        let resolution = crate::windows_system_export::resolve_loader_address(
             process,
             load_library as usize,
             timeout.saturating_sub(started.elapsed()),
         )
         .context("cannot safely resolve LoadLibraryW in the suspended child")?;
+        let remote_loader = match resolution {
+            LoaderResolution::Verified(address) => address,
+            LoaderResolution::MissingImage => {
+                // CREATE_SUSPENDED can leave kernel32/kernelbase unmapped. Run
+                // only our owned return-zero ThreadProc on a separate thread;
+                // never resume the application's primary thread to find it.
+                initialize_suspended_loader(process, started, timeout)?;
+                match crate::windows_system_export::resolve_loader_address(
+                    process,
+                    load_library as usize,
+                    timeout.saturating_sub(started.elapsed()),
+                )
+                .context("cannot verify LoadLibraryW after suspended-process initialization")?
+                {
+                    LoaderResolution::Verified(address) => {
+                        println!("Initialized suspended-process system loader; primary thread remains suspended");
+                        address
+                    }
+                    LoaderResolution::MissingImage => {
+                        bail!("required system loader image remains unmapped after bounded initialization; injection declined")
+                    }
+                }
+            }
+        };
         let start: unsafe extern "system" fn(*mut c_void) -> u32 =
             std::mem::transmute(remote_loader);
         anyhow::ensure!(
@@ -265,6 +294,140 @@ unsafe fn inject_dll(process: HANDLE, runtime_dll: &Path, timeout: Duration) -> 
             Err(original) => {
                 Err(original.context(format!("VirtualFreeEx also failed with error {error}")))
             }
+        };
+    }
+    result
+}
+
+/// Allow Windows thread/process initialization without running the primary
+/// application thread. The caller has already verified both processes are
+/// native x64 and observed only a missing loader image, not a failed proof.
+///
+/// Uses the documented CreateRemoteThread ThreadProc contract. These x64 leaf
+/// instructions return DWORD zero and preserve all nonvolatile registers; they
+/// contain no function address, syscall, game patch or undocumented native ABI.
+/// The same injection deadline covers allocation, execution and the rescan.
+unsafe fn initialize_suspended_loader(
+    process: HANDLE,
+    started: Instant,
+    timeout: Duration,
+) -> Result<()> {
+    anyhow::ensure!(
+        started.elapsed() < timeout,
+        "system-loader initialization deadline expired"
+    );
+    const RETURN_ZERO_X64: [u8; 3] = [0x31, 0xc0, 0xc3]; // xor eax, eax; ret
+    let remote_code = VirtualAllocEx(
+        process,
+        null_mut(),
+        RETURN_ZERO_X64.len(),
+        MEM_COMMIT | MEM_RESERVE,
+        PAGE_READWRITE,
+    );
+    if remote_code.is_null() {
+        bail!(
+            "system-loader initialization allocation failed: Win32 error {}",
+            GetLastError()
+        );
+    }
+    let mut thread_may_be_running = false;
+    let result = (|| -> Result<()> {
+        let mut written = 0usize;
+        anyhow::ensure!(
+            WriteProcessMemory(
+                process,
+                remote_code,
+                RETURN_ZERO_X64.as_ptr().cast(),
+                RETURN_ZERO_X64.len(),
+                &mut written
+            ) != 0
+                && written == RETURN_ZERO_X64.len(),
+            "write owned initialization ThreadProc failed: Win32 error {}",
+            GetLastError()
+        );
+        let mut readback = [0u8; RETURN_ZERO_X64.len()];
+        let mut read = 0usize;
+        anyhow::ensure!(
+            ReadProcessMemory(
+                process,
+                remote_code,
+                readback.as_mut_ptr().cast(),
+                readback.len(),
+                &mut read
+            ) != 0
+                && read == readback.len()
+                && readback == RETURN_ZERO_X64,
+            "owned initialization ThreadProc readback failed: Win32 error {}",
+            GetLastError()
+        );
+        let mut previous_protection = 0;
+        anyhow::ensure!(
+            VirtualProtectEx(
+                process,
+                remote_code,
+                RETURN_ZERO_X64.len(),
+                PAGE_EXECUTE_READ,
+                &mut previous_protection
+            ) != 0
+                && previous_protection == PAGE_READWRITE,
+            "cannot make owned initialization ThreadProc read/execute: Win32 error {}",
+            GetLastError()
+        );
+        anyhow::ensure!(
+            FlushInstructionCache(process, remote_code, RETURN_ZERO_X64.len()) != 0,
+            "cannot flush owned initialization ThreadProc: Win32 error {}",
+            GetLastError()
+        );
+        anyhow::ensure!(
+            started.elapsed() < timeout,
+            "system-loader initialization deadline expired before thread creation"
+        );
+        let start: unsafe extern "system" fn(*mut c_void) -> u32 = std::mem::transmute(remote_code);
+        let remote_thread =
+            CreateRemoteThread(process, null(), 0, Some(start), null_mut(), 0, null_mut());
+        if remote_thread.is_null() {
+            bail!(
+                "system-loader initialization thread failed: Win32 error {}",
+                GetLastError()
+            );
+        }
+        thread_may_be_running = true;
+        let thread_result = (|| -> Result<()> {
+            let status = WaitForSingleObject(
+                remote_thread,
+                finite_wait_millis(timeout.saturating_sub(started.elapsed())),
+            );
+            let wait_error = GetLastError();
+            if status == 0 {
+                thread_may_be_running = false;
+            }
+            require_signaled(status, wait_error, "system-loader initialization thread")?;
+            let mut exit_code = u32::MAX;
+            anyhow::ensure!(
+                GetExitCodeThread(remote_thread, &mut exit_code) != 0,
+                "cannot verify initialization ThreadProc exit: Win32 error {}",
+                GetLastError()
+            );
+            anyhow::ensure!(
+                exit_code == 0,
+                "initialization ThreadProc returned unexpected exit code {exit_code:#x}"
+            );
+            Ok(())
+        })();
+        CloseHandle(remote_thread);
+        thread_result
+    })();
+    // Never release executable memory while the remote thread could still be
+    // fetching it. Any timeout/error returns to verified whole-child cleanup.
+    if !thread_may_be_running && VirtualFreeEx(process, remote_code, 0, MEM_RELEASE) == 0 {
+        let error = GetLastError();
+        return match result {
+            Ok(()) => Err(anyhow::anyhow!(
+                "cannot release initialization ThreadProc: Win32 error {error}"
+            )),
+            Err(original) => Err(original.context(format!(
+                "initialization ThreadProc cleanup also failed: Win32 error {error}"
+            ))),
         };
     }
     result

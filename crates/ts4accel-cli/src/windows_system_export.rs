@@ -114,11 +114,18 @@ fn executable(region: &MEMORY_BASIC_INFORMATION) -> bool {
             != 0
 }
 
+pub enum LoaderResolution {
+    Verified(usize),
+    // Only a complete, successful native-x64 image scan can return this state.
+    // Identity, memory-query, executable-span and timeout errors remain errors.
+    MissingImage,
+}
+
 pub unsafe fn resolve_loader_address(
     process: HANDLE,
     local_address: usize,
     timeout: Duration,
-) -> Result<usize> {
+) -> Result<LoaderResolution> {
     let started = Instant::now();
     let current = GetCurrentProcess();
     native_x64(current)?;
@@ -175,7 +182,13 @@ pub unsafe fn resolve_loader_address(
         }
         cursor = next;
     }
-    let remote = matching.context("required system loader image is not mapped in the suspended child; native pre-loader compatibility is unproven and injection was declined")?;
+    ensure!(
+        started.elapsed() < timeout,
+        "remote system-image verification exceeded launch timeout"
+    );
+    let Some(remote) = matching else {
+        return Ok(LoaderResolution::MissingImage);
+    };
     let address = usize::try_from(resolve_export(&local, &remote, local_address as u64)?)?;
     let remote_region = query(process, address)?;
     ensure!(
@@ -210,5 +223,5 @@ pub unsafe fn resolve_loader_address(
         started.elapsed() < timeout,
         "remote system-image verification exceeded launch timeout"
     );
-    Ok(address)
+    Ok(LoaderResolution::Verified(address))
 }

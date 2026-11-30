@@ -220,13 +220,19 @@ void Run(const fs::path& root, const fs::path& cli, const fs::path& runtime,
         if (!AssignProcessToJobObject(job.get(), cliProcess.get())) {
             const DWORD assignError = GetLastError();
             const BOOL terminated = TerminateProcess(cliProcess.get(), 1);
+            const DWORD terminateError = terminated ? ERROR_SUCCESS : GetLastError();
             const DWORD waited = WaitForSingleObject(cliProcess.get(), 5000);
-            CHECK(terminated && waited == WAIT_OBJECT_0);
+            if (waited != WAIT_OBJECT_0) {
+                throw std::runtime_error("fixture CLI PID " + std::to_string(process.dwProcessId)
+                    + " could not join its job and cleanup is unconfirmed; assignment error "
+                    + std::to_string(assignError) + ", termination error " + std::to_string(terminateError));
+            }
             throw std::runtime_error("cannot own fixture CLI process in job: " + std::to_string(assignError));
         }
         CHECK(ResumeThread(cliThread.get()) != static_cast<DWORD>(-1));
         const DWORD waited = WaitForSingleObject(cliProcess.get(), 45000);
-        std::cout << "Actual launcher output:\n" << Read(logPath) << std::flush;
+        const auto launcherLog = Read(logPath);
+        std::cout << "Actual launcher output:\n" << launcherLog << std::flush;
         CHECK(waited == WAIT_OBJECT_0);
         DWORD cliExit = STILL_ACTIVE;
         CHECK(GetExitCodeProcess(cliProcess.get(), &cliExit));
@@ -251,6 +257,11 @@ void Run(const fs::path& root, const fs::path& cli, const fs::path& runtime,
         CHECK(GetExitCodeProcess(child.get(), &hostExit));
         std::cout << "Synthetic host receipt:\n" << receipt << std::flush;
         CHECK(hostExit == 0 && receipt.substr(separator + 1) == "status=ok\n");
+        // Freshly suspended native fixture processes have not loaded KernelBase
+        // yet. Require the tested owned-thread bootstrap path, not just success
+        // through a different already-initialized-process route.
+        CHECK(launcherLog.find("Initialized suspended-process system loader; primary thread remains suspended")
+            != std::string::npos);
         const auto exitDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         while (!job.Empty() && std::chrono::steady_clock::now() < exitDeadline) Sleep(10);
         CHECK(job.Empty());

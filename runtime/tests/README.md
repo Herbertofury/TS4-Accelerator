@@ -55,6 +55,20 @@ marker before inspecting content, then verifies the generated Resource.cfg,
 package enumeration, ordinary and mapped reads, write denial, and unrelated
 file passthrough. The unhooked parent verifies source bytes after exit.
 
+The freshly suspended fixture also requires the exact diagnostic that an owned
+return-zero thread initialized process-loader state while the primary thread
+remained suspended. This covers the observed native case where KernelBase is
+not yet mapped. The launcher must then repeat its complete loader identity and
+code checks before loading the runtime; successful thread creation alone is
+insufficient.
+
+The primary-thread boundary is distinct from DLL initialization. Microsoft's
+[CreateRemoteThread documentation](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createremotethread)
+describes serialized startup and DLL entry-point side effects. Loader and
+DLL/TLS initialization can occur before the application's primary entry point;
+the synthetic fixture does not establish that those game-owned callbacks are
+compatible with the runtime or never access mod data before hooks are ready.
+
 The parent assigns the CLI to an owned kill-on-close Windows job before allowing
 it to run; the launched fixture inherits that job. Named events hold the host
 alive while the parent obtains a process handle, checks job membership, releases
