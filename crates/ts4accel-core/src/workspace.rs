@@ -28,10 +28,11 @@ impl Workspace {
     }
 
     pub fn create(&self, safety: &SafetyPolicy) -> Result<()> {
-        for path in [&self.root, &self.state, &self.cache, &self.shadow_mods, &self.logs] {
+        for path in [&self.root, &self.state, &self.cache, &self.logs] {
             safety.assert_write_target(path)?;
-            fs::create_dir_all(path)
-                .with_context(|| format!("create accelerator workspace path: {}", path.display()))?;
+            fs::create_dir_all(path).with_context(|| {
+                format!("create accelerator workspace path: {}", path.display())
+            })?;
         }
         Ok(())
     }

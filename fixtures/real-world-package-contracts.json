@@ -1,0 +1,188 @@
+{
+  "schema": 2,
+  "purpose": "Hash-only regression contracts derived from real user-supplied CAS packages. Package payloads are not redistributed.",
+  "format_note": "For TS4 DBPF 2.1, header bytes 48-59 are retained as reserved/unknown values and are not interpreted as a legacy DBPF hole table.",
+  "packages": [
+    {
+      "filename": "ROTTENMOTHBOY MYO GLASSES.package",
+      "file_size": 302747,
+      "file_sha256": "abdefcb677b02ba4169dd96ace569c6e164db1f7831d08820c2362ffd8e5d0a0",
+      "header_sha256": "5f248d979480751c002e583b6d99200e6386e1b18196e3580b6ec9edb2245334",
+      "dbpf_version": "2.1",
+      "index_version": 3,
+      "index_count": 29,
+      "index_offset": 301815,
+      "index_size": 932,
+      "index_flags": 0,
+      "index_sha256": "f1a140a31b7f57c6b5172d4a8ad0aa2eb63138631db2dd6699d8aea73533de8f",
+      "resource_manifest_sha256": "00a279374041d0fc75bd287b6fb3e83f06fb9115f241b7676cba4645cfb75706",
+      "reserved_header_u32_48": 0,
+      "reserved_header_u32_52": 0,
+      "reserved_header_u32_56": 0,
+      "type_counts": {
+        "CASP": 9,
+        "GEOM": 8,
+        "GEOM_REF": 1,
+        "LRLE": 9,
+        "THUM": 2
+      },
+      "compression_counts": {
+        "uncompressed": 9,
+        "zlib": 20
+      },
+      "committed_counts": {
+        "1": 29
+      },
+      "extended_entry_counts": {
+        "true": 29
+      },
+      "unknown_resource_type_count": 0,
+      "unknown_compression_count": 0,
+      "zlib_stored_bytes": 102615,
+      "zlib_decoded_bytes": 198898,
+      "payload_offsets_follow_index_order": true,
+      "layout_gaps": [],
+      "trailing_bytes_after_index": 0,
+      "duplicate_tgis": [],
+      "shared_payload_range_groups": [],
+      "duplicate_stored_payload_groups": [
+        [
+          10,
+          19
+        ]
+      ],
+      "duplicate_decoded_payload_groups": [
+        [
+          10,
+          19
+        ]
+      ],
+      "structurally_valid": true
+    },
+    {
+      "filename": "ROTTENMOTHBOY BON-BON GLASSES.package",
+      "file_size": 527067,
+      "file_sha256": "1d92f44c4d3d6538b48c6664d42c73036b3f0f13b9ed8bfe09dd75beb2d4f491",
+      "header_sha256": "6897280248caa224ef537435bb9dc5803bbb4ad8def8055cedbd9a1023dd49fc",
+      "dbpf_version": "2.1",
+      "index_version": 3,
+      "index_count": 25,
+      "index_offset": 526263,
+      "index_size": 804,
+      "index_flags": 0,
+      "index_sha256": "b9c110cb168b2bf41cd09b834be2103b77087288a72f402a7a63c0ec6e500e8b",
+      "resource_manifest_sha256": "e8643a61eca09db46708488d4f8dbf22fd8811b8b9235a9345059d35f70423d8",
+      "reserved_header_u32_48": 0,
+      "reserved_header_u32_52": 0,
+      "reserved_header_u32_56": 0,
+      "type_counts": {
+        "CASP": 7,
+        "GEOM": 8,
+        "GEOM_REF": 1,
+        "LRLE": 7,
+        "THUM": 2
+      },
+      "compression_counts": {
+        "uncompressed": 7,
+        "zlib": 18
+      },
+      "committed_counts": {
+        "1": 25
+      },
+      "extended_entry_counts": {
+        "true": 25
+      },
+      "unknown_resource_type_count": 0,
+      "unknown_compression_count": 0,
+      "zlib_stored_bytes": 220325,
+      "zlib_decoded_bytes": 1001292,
+      "payload_offsets_follow_index_order": true,
+      "layout_gaps": [],
+      "trailing_bytes_after_index": 0,
+      "duplicate_tgis": [],
+      "shared_payload_range_groups": [],
+      "duplicate_stored_payload_groups": [
+        [
+          14,
+          15
+        ]
+      ],
+      "duplicate_decoded_payload_groups": [
+        [
+          14,
+          15
+        ]
+      ],
+      "structurally_valid": true
+    },
+    {
+      "filename": "ROTTENMOTHBOY CYCAD EYES.package",
+      "file_size": 581188,
+      "file_sha256": "268b8aa573d6a6fbe20270d843a331f1f1918da4eb7b7c330d3b3ccddabad7c9",
+      "header_sha256": "bc4cfbc005076707f988e594c74480613d3f692152daf3be5677cb577d38b983",
+      "dbpf_version": "2.1",
+      "index_version": 3,
+      "index_count": 30,
+      "index_offset": 580224,
+      "index_size": 964,
+      "index_flags": 0,
+      "index_sha256": "11a1c5d62f27d56890f58be7cae5d7b91e43d53f258a9a9c65ccc9814c57cdbf",
+      "resource_manifest_sha256": "b98fed5bdb9bccd6c8f8b572ecc42def3d06af509a7650c8832b4171b7acca91",
+      "reserved_header_u32_48": 0,
+      "reserved_header_u32_52": 0,
+      "reserved_header_u32_56": 0,
+      "type_counts": {
+        "CASP": 14,
+        "LRLE": 14,
+        "THUM": 2
+      },
+      "compression_counts": {
+        "zlib": 30
+      },
+      "committed_counts": {
+        "1": 30
+      },
+      "extended_entry_counts": {
+        "true": 30
+      },
+      "unknown_resource_type_count": 0,
+      "unknown_compression_count": 0,
+      "zlib_stored_bytes": 580128,
+      "zlib_decoded_bytes": 696436,
+      "payload_offsets_follow_index_order": true,
+      "layout_gaps": [],
+      "trailing_bytes_after_index": 0,
+      "duplicate_tgis": [],
+      "shared_payload_range_groups": [],
+      "duplicate_stored_payload_groups": [
+        [
+          28,
+          29
+        ]
+      ],
+      "duplicate_decoded_payload_groups": [
+        [
+          28,
+          29
+        ]
+      ],
+      "structurally_valid": true
+    }
+  ],
+  "combined_roundtrip": {
+    "source_packages": [
+      "ROTTENMOTHBOY MYO GLASSES.package",
+      "ROTTENMOTHBOY BON-BON GLASSES.package",
+      "ROTTENMOTHBOY CYCAD EYES.package"
+    ],
+    "source_resource_count": 84,
+    "generated_file_size": 1410944,
+    "generated_index_flags": 0,
+    "generated_index_size": 2692,
+    "generated_file_sha256": "5157758f9f489809cf88e8ac472b2be56a94bc46b8d5581d6a559a3aa874e115",
+    "byte_exact_payloads": true,
+    "metadata_exact": true,
+    "ordered_tgis_exact": true,
+    "duplicate_tgis": []
+  }
+}

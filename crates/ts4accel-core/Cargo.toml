@@ -11,6 +11,7 @@ blake3.workspace = true
 bincode.workspace = true
 byteorder.workspace = true
 globset.workspace = true
+fs2.workspace = true
 memmap2.workspace = true
 rayon.workspace = true
 rusqlite.workspace = true
@@ -21,3 +22,6 @@ walkdir.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

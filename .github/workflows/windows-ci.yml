@@ -1,0 +1,71 @@
+name: Windows CI
+
+on:
+  push:
+    branches-ignore:
+      - 'release/draft-*'
+    tags:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-ci-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - name: Preserve Git source bytes in the disposable runner
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Install pinned Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      - name: Install independent checksum validator
+        run: python -m pip install blake3==1.0.11
+      - name: Run all fail-closed native build gates
+        shell: pwsh
+        run: ./scripts/build.ps1 -Configuration Release
+      - name: Package tested binaries
+        shell: pwsh
+        run: ./scripts/package-release.ps1 -Name ts4-accelerator-windows-x64
+      - name: Upload Windows development artifact
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ts4-accelerator-windows-x64
+          path: release/ts4-accelerator-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  portable-snapshot-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Install independent checksum validator
+        run: python3 -m pip install blake3==1.0.11
+      - name: Test unattended orchestration
+        run: |
+          python3 tools/test_benchmark_unattended.py
+          python3 tools/test_validator_optimization.py
+          python3 tools/test_analyze_presentmon.py
+      - name: Validate independent compiled-snapshot contract
+        run: python3 tools/reference_snapshot_validator.py --self-test
+      - name: Validate independent NTFS journal contract
+        run: python3 tools/reference_usn_contract_validator.py
+      - name: Validate deep DBPF package contract
+        run: |
+          python3 tools/deep_package_audit.py --self-test
+          python3 -m json.tool fixtures/real-world-package-contracts.json > /dev/null
+      - name: Compile and run snapshot runtime through the test Win32 shim
+        run: bash tools/test_snapshot_runtime_posix.sh

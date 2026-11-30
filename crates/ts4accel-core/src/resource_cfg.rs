@@ -1,8 +1,8 @@
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use globset::{GlobBuilder, GlobMatcher};
 use serde::{Deserialize, Serialize};
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::{fs, path};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LoadRule {
@@ -26,11 +26,6 @@ pub struct CompiledResourceConfig {
 pub struct ResourceConfig {
     pub source: Option<PathBuf>,
     pub rules: Vec<LoadRule>,
-    /// Original lines that are not Priority/PackedFile directives. These are
-    /// copied into the accelerator-owned Resource.cfg so unusual user setups
-    /// keep their non-package behavior without ever editing the real file.
-    #[serde(default)]
-    pub preserved_lines: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -45,19 +40,34 @@ impl ResourceConfig {
             Some(path) if path.exists() => {
                 let text = fs::read_to_string(path)
                     .with_context(|| format!("read Resource.cfg: {}", path.display()))?;
-                let (rules, preserved_lines) = parse_config(&text);
-                Ok(Self { source: Some(path.to_path_buf()), rules, preserved_lines })
+                let rules = parse_rules(&text)
+                    .with_context(|| format!("parse Resource.cfg: {}", path.display()))?;
+                if rules.is_empty() {
+                    bail!(
+                        "Resource.cfg exists but contains no valid PackedFile rules: {}. Refusing to invent default package discovery rules.",
+                        path.display()
+                    );
+                }
+                Ok(Self {
+                    source: Some(path.to_path_buf()),
+                    rules,
+                })
             }
-            _ => Ok(Self { source: None, rules: default_rules(), preserved_lines: Vec::new() }),
+            Some(path) => bail!("Resource.cfg does not exist: {}", path.display()),
+            None => Ok(Self {
+                source: None,
+                rules: default_rules(),
+            }),
         }
     }
 
     pub fn compile(&self) -> Result<CompiledResourceConfig> {
-        let rules = self.rules
+        let rules = self
+            .rules
             .iter()
             .cloned()
             .map(|rule| {
-                let normalized = normalize_pattern(&rule.pattern);
+                let normalized = normalize_pattern(&rule.pattern)?;
                 let matcher = GlobBuilder::new(&normalized)
                     .case_insensitive(true)
                     .literal_separator(true)
@@ -76,57 +86,99 @@ impl ResourceConfig {
 }
 
 impl CompiledResourceConfig {
-    pub fn matching_placements(&self, relative: &Path) -> Vec<LoadPlacement> {
-        let slash = relative.to_string_lossy().replace('\', "/");
-        self.rules
+    pub fn placement_for(&self, relative: &Path) -> Result<Option<LoadPlacement>> {
+        let slash = relative.to_string_lossy().replace('\\', "/");
+        let matches = self
+            .rules
             .iter()
             .filter(|compiled| compiled.matcher.is_match(&slash))
-            .map(|compiled| LoadPlacement {
+            .collect::<Vec<_>>();
+        match matches.as_slice() {
+            [] => Ok(None),
+            [compiled] => Ok(Some(LoadPlacement {
                 priority: compiled.rule.priority,
                 rule_ordinal: compiled.rule.ordinal,
-            })
-            .collect()
-    }
-
-    pub fn placement_for(&self, relative: &Path) -> Result<Option<LoadPlacement>> {
-        let mut placements = self.matching_placements(relative);
-        placements.sort_by(|left, right| {
-            right
-                .priority
-                .cmp(&left.priority)
-                .then_with(|| left.rule_ordinal.cmp(&right.rule_ordinal))
-        });
-        Ok(placements.into_iter().next())
+            })),
+            _ => {
+                let rules = matches
+                    .iter()
+                    .map(|compiled| {
+                        format!(
+                            "#{} Priority {} PackedFile {}",
+                            compiled.rule.ordinal, compiled.rule.priority, compiled.rule.pattern
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                bail!(
+                    "package path matches multiple Resource.cfg rules and its exact repeated-load precedence cannot be proven safely: {slash} ({rules})"
+                )
+            }
+        }
     }
 }
 
-fn parse_config(text: &str) -> (Vec<LoadRule>, Vec<String>) {
+fn parse_rules(text: &str) -> Result<Vec<LoadRule>> {
     let mut priority = 500i32;
     let mut rules = Vec::new();
-    let mut preserved_lines = Vec::new();
-    for raw in text.lines() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
-            preserved_lines.push(raw.to_string());
+    for (line_number, raw) in text.lines().enumerate() {
+        let line = strip_inline_comment(raw).trim();
+        if line.is_empty() {
             continue;
         }
         let mut parts = line.split_whitespace();
-        let Some(command) = parts.next() else { continue };
+        let Some(command) = parts.next() else {
+            continue;
+        };
         if command.eq_ignore_ascii_case("Priority") {
-            if let Some(value) = parts.next().and_then(|v| v.parse::<i32>().ok()) {
-                priority = value;
+            let Some(raw_value) = parts.next() else {
+                bail!(
+                    "line {}: Priority requires an integer value",
+                    line_number + 1
+                );
+            };
+            if parts.next().is_some() {
+                bail!(
+                    "line {}: Priority has unexpected extra tokens",
+                    line_number + 1
+                );
             }
+            priority = raw_value.parse::<i32>().with_context(|| {
+                format!(
+                    "line {}: invalid Priority value {raw_value}",
+                    line_number + 1
+                )
+            })?;
         } else if command.eq_ignore_ascii_case("PackedFile") {
             let pattern = parts.collect::<Vec<_>>().join(" ");
-            if !pattern.is_empty() {
-                rules.push(LoadRule { priority, pattern, ordinal: rules.len() });
+            if pattern.is_empty() {
+                bail!("line {}: PackedFile requires a pattern", line_number + 1);
             }
+            normalize_pattern(&pattern)
+                .with_context(|| format!("line {}: unsafe PackedFile pattern", line_number + 1))?;
+            rules.push(LoadRule {
+                priority,
+                pattern,
+                ordinal: rules.len(),
+            });
         } else {
-            preserved_lines.push(raw.to_string());
+            bail!(
+                "line {}: unsupported Resource.cfg directive '{command}'. Refusing to guess how it changes TS4 package discovery.",
+                line_number + 1
+            );
         }
     }
-    let rules = if rules.is_empty() { default_rules() } else { rules };
-    (rules, preserved_lines)
+    Ok(rules)
+}
+
+fn strip_inline_comment(line: &str) -> &str {
+    let hash = line.find('#');
+    let semicolon = line.find(';');
+    match (hash, semicolon) {
+        (Some(a), Some(b)) => &line[..a.min(b)],
+        (Some(index), None) | (None, Some(index)) => &line[..index],
+        (None, None) => line,
+    }
 }
 
 fn default_rules() -> Vec<LoadRule> {
@@ -137,13 +189,33 @@ fn default_rules() -> Vec<LoadRule> {
             } else {
                 format!("{}*.package", "*/".repeat(depth))
             };
-            LoadRule { priority: 500, pattern, ordinal: depth }
+            LoadRule {
+                priority: 500,
+                pattern,
+                ordinal: depth,
+            }
         })
         .collect()
 }
 
-fn normalize_pattern(pattern: &str) -> String {
-    pattern.replace('\', "/").trim_start_matches("./").to_string()
+fn normalize_pattern(pattern: &str) -> Result<String> {
+    let normalized = pattern.replace('\\', "/");
+    let normalized = normalized.trim_start_matches("./").trim();
+    if normalized.is_empty() {
+        bail!("empty PackedFile pattern");
+    }
+    if normalized.starts_with('/') || path::Path::new(normalized).is_absolute() {
+        bail!("absolute PackedFile patterns are not supported");
+    }
+    if path::Path::new(normalized).components().any(|component| {
+        matches!(
+            component,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    }) {
+        bail!("PackedFile pattern escapes the Mods root");
+    }
+    Ok(normalized.to_string())
 }
 
 #[cfg(test)]
@@ -151,26 +223,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn preserves_non_package_directives_and_comments() {
-        let (_, preserved) = parse_config(
-            "# keep me\nPriority 500\nPackedFile *.package\nDirectoryFiles unpackedmod autoupdate\n",
-        );
-        assert!(preserved.iter().any(|line| line == "# keep me"));
-        assert!(preserved
-            .iter()
-            .any(|line| line == "DirectoryFiles unpackedmod autoupdate"));
-    }
-
-    #[test]
     fn parses_default_style_config() -> Result<()> {
         let cfg = ResourceConfig {
             source: None,
-            rules: parse_config("Priority 500\nPackedFile *.package\nPackedFile */*.package\n").0,
-            preserved_lines: Vec::new(),
+            rules: parse_rules("Priority 500\nPackedFile *.package\nPackedFile */*.package\n")?,
         };
         assert!(cfg.placement_for(Path::new("a.package"))?.is_some());
         assert!(cfg.placement_for(Path::new("Folder/a.package"))?.is_some());
         assert!(cfg.placement_for(Path::new("A/B/a.package"))?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_unknown_directive_and_empty_explicit_config() {
+        assert!(parse_rules("DirectoryFiles Mods autoupdate").is_err());
+        assert!(parse_rules("# comments only\n").unwrap().is_empty());
+    }
+
+    #[test]
+    fn rejects_overlapping_rules_for_an_existing_package() -> Result<()> {
+        let cfg = ResourceConfig {
+            source: None,
+            rules: parse_rules("PackedFile */*.package\nPackedFile Mods/*.package\n")?,
+        };
+        assert!(cfg.placement_for(Path::new("Mods/a.package")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn supports_inline_comments_without_extending_the_glob() -> Result<()> {
+        let rules = parse_rules("Priority 500 ; normal\nPackedFile *.package # root\n")?;
+        assert_eq!(rules[0].pattern, "*.package");
         Ok(())
     }
 }
