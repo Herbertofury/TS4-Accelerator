@@ -10,25 +10,47 @@ pub struct SafetyPolicy {
 }
 
 impl SafetyPolicy {
-    pub fn new(workspace: impl AsRef<Path>, protected_roots: impl IntoIterator<Item = PathBuf>) -> Result<Self> {
+    pub fn new(
+        workspace: impl AsRef<Path>,
+        protected_roots: impl IntoIterator<Item = PathBuf>,
+    ) -> Result<Self> {
         let workspace = absolute_lexical(workspace.as_ref())?;
         let protected_roots = protected_roots
             .into_iter()
             .map(|path| absolute_lexical(&path))
             .collect::<Result<Vec<_>>>()?;
-        Ok(Self { workspace, protected_roots })
+        for protected in &protected_roots {
+            if is_within(&workspace, protected) || is_within(protected, &workspace) {
+                bail!(
+                    "SAFETY BLOCK: accelerator workspace intersects protected Sims 4 data: {}",
+                    workspace.display()
+                );
+            }
+        }
+        Ok(Self {
+            workspace,
+            protected_roots,
+        })
     }
 
-    pub fn workspace(&self) -> &Path { &self.workspace }
+    pub fn workspace(&self) -> &Path {
+        &self.workspace
+    }
 
     pub fn assert_write_target(&self, target: impl AsRef<Path>) -> Result<PathBuf> {
         let target = absolute_lexical(target.as_ref())?;
         if !is_within(&target, &self.workspace) {
-            bail!("SAFETY BLOCK: write target is outside accelerator workspace: {}", target.display());
+            bail!(
+                "SAFETY BLOCK: write target is outside accelerator workspace: {}",
+                target.display()
+            );
         }
         for protected in &self.protected_roots {
             if is_within(&target, protected) || is_within(protected, &target) {
-                bail!("SAFETY BLOCK: write target intersects protected Sims 4 data: {}", target.display());
+                bail!(
+                    "SAFETY BLOCK: write target intersects protected Sims 4 data: {}",
+                    target.display()
+                );
             }
         }
         self.reject_symlink_escape(&target)?;
@@ -47,13 +69,19 @@ impl SafetyPolicy {
         let mut current = PathBuf::new();
         for component in target.components() {
             current.push(component.as_os_str());
-            if !current.exists() { continue; }
+            if !current.exists() {
+                continue;
+            }
             let meta = fs::symlink_metadata(&current)
                 .with_context(|| format!("inspect path safety: {}", current.display()))?;
             if is_link_or_reparse_point(&meta) {
                 let resolved = fs::canonicalize(&current)?;
                 if !is_within(&resolved, &self.workspace) {
-                    bail!("SAFETY BLOCK: workspace symlink escapes workspace: {} -> {}", current.display(), resolved.display());
+                    bail!(
+                        "SAFETY BLOCK: workspace symlink escapes workspace: {} -> {}",
+                        current.display(),
+                        resolved.display()
+                    );
                 }
             }
         }
@@ -84,7 +112,9 @@ fn absolute_lexical(path: &Path) -> Result<PathBuf> {
     for component in absolute.components() {
         match component {
             Component::CurDir => {}
-            Component::ParentDir => { clean.pop(); }
+            Component::ParentDir => {
+                clean.pop();
+            }
             other => clean.push(other.as_os_str()),
         }
     }
@@ -93,9 +123,13 @@ fn absolute_lexical(path: &Path) -> Result<PathBuf> {
 
 fn is_within(path: &Path, root: &Path) -> bool {
     if cfg!(windows) {
-        let path = path.to_string_lossy().replace('/', "\").to_lowercase();
-        let root = root.to_string_lossy().replace('/', "\").trim_end_matches('\').to_lowercase();
-        path == root || path.starts_with(&(root + "\"))
+        let path = path.to_string_lossy().replace('/', "\\").to_lowercase();
+        let root = root
+            .to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase();
+        path == root || path.starts_with(&(root + "\\"))
     } else {
         path == root || path.starts_with(root)
     }
@@ -114,9 +148,15 @@ mod tests {
         fs::create_dir_all(&workspace)?;
         fs::create_dir_all(&protected)?;
         let policy = SafetyPolicy::new(&workspace, vec![protected.clone()])?;
-        assert!(policy.assert_write_target(workspace.join("cache/a.bin")).is_ok());
-        assert!(policy.assert_write_target(protected.join("bad.package")).is_err());
-        assert!(policy.assert_write_target(temp.path().join("other/bad.bin")).is_err());
+        assert!(policy
+            .assert_write_target(workspace.join("cache/a.bin"))
+            .is_ok());
+        assert!(policy
+            .assert_write_target(protected.join("bad.package"))
+            .is_err());
+        assert!(policy
+            .assert_write_target(temp.path().join("other/bad.bin"))
+            .is_err());
         Ok(())
     }
 
@@ -125,8 +165,7 @@ mod tests {
         let temp = tempdir()?;
         let protected = temp.path().join("The Sims 4");
         fs::create_dir_all(&protected)?;
-        let policy = SafetyPolicy::new(temp.path(), vec![protected])?;
-        assert!(policy.assert_write_target(temp.path().join("cache.bin")).is_err());
+        assert!(SafetyPolicy::new(temp.path(), vec![protected]).is_err());
         Ok(())
     }
 

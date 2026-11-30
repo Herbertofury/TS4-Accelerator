@@ -1,0 +1,10 @@
+/target/
+/out/
+*.log
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+*.exe
+!fixtures/*.package
