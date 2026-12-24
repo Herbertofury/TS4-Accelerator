@@ -146,22 +146,25 @@ def load_capture(manifest_path):
     require(header and len(set(header)) == len(header) and all(header), 'Empty/duplicate CSV headers')
     columns = ('Application', 'ProcessID', 'SwapChainAddress', 'PresentRuntime', 'CPUStartTimeInMs', METRIC['column'])
     require(set(columns) <= set(header), 'Missing supported PresentMon columns; no header/metric aliases accepted')
+    # Resolve headers once and retain only the two timestamps used for span.
+    application_col, pid_col, swapchain_col, runtime_col, start_col, interval_col = (header.index(name) for name in columns)
     intervals = []
-    start_times = []
+    first_start = last_start = None
     for number, values in enumerate(reader, 2):
         require(len(values) == len(header), f'Malformed/partial CSV row {number}')
         require(len(intervals) < MAX_ROWS, 'Too many CSV rows')
-        row = dict(zip(header, values))
-        require(row['Application'] == target['application'] and row['ProcessID'] == str(target['pid'])
-                and row['SwapChainAddress'] == target['swapchain'] and row['PresentRuntime'] == target['present_runtime'],
+        require(values[application_col] == target['application'] and values[pid_col] == str(target['pid'])
+                and values[swapchain_col] == target['swapchain'] and values[runtime_col] == target['present_runtime'],
                 f'Mixed/unexpected process, swapchain or runtime at row {number}')
-        start = finite_number(row['CPUStartTimeInMs'], f'CPUStartTimeInMs at row {number}')
-        require(not start_times or start > start_times[-1], f'Duplicate/nonmonotonic CPUStartTimeInMs at row {number}')
-        interval = finite_number(row[METRIC['column']], f'MsBetweenPresents at row {number}', positive=True)
+        start = finite_number(values[start_col], f'CPUStartTimeInMs at row {number}')
+        require(last_start is None or start > last_start, f'Duplicate/nonmonotonic CPUStartTimeInMs at row {number}')
+        interval = finite_number(values[interval_col], f'MsBetweenPresents at row {number}', positive=True)
         intervals.append(interval)
-        start_times.append(start)
+        if first_start is None:
+            first_start = start
+        last_start = start
     require(len(intervals) == evidence['rows'], 'Raw CSV row count mismatch (partial/extra input)')
-    span = start_times[-1] - start_times[0]
+    span = last_start - first_start
     require(abs(span - capture['expected_cpu_start_span_ms']) <= capture['span_tolerance_ms'], 'Capture CPU-start span is incomplete or outside declared protocol')
     try:
         total = math.fsum(intervals)
@@ -173,7 +176,7 @@ def load_capture(manifest_path):
              'median_ms': statistics.median(ordered), 'p95_ms': percentile_type7(ordered, .95),
              'p99_ms': percentile_type7(ordered, .99), 'max_ms': ordered[-1],
              'aggregate_present_rate_fps': 1000 * len(intervals) / total,
-             'cpu_start_span_ms': start_times[-1] - start_times[0]}
+             'cpu_start_span_ms': span}
     require(all(math.isfinite(value) for value in stats.values()), 'Derived statistic is nonfinite')
     return {'manifest': manifest, 'manifest_path': str(manifest_path), 'manifest_sha256': sha256(manifest_raw),
             'raw_csv_path': str(csv_path), 'raw_csv_sha256': evidence['sha256'], 'statistics': stats}
