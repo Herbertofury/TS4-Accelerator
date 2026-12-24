@@ -204,6 +204,16 @@ fn normalize_pattern(pattern: &str) -> Result<String> {
     if normalized.is_empty() {
         bail!("empty PackedFile pattern");
     }
+    // Path prefix parsing is host-specific, but this config is for the
+    // Windows game. Reject both absolute and drive-relative Windows paths
+    // identically when inspecting a config on Linux or another host.
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        if bytes.get(2) == Some(&b'/') {
+            bail!("absolute PackedFile patterns are not supported");
+        }
+        bail!("PackedFile pattern escapes the Mods root");
+    }
     if normalized.starts_with('/') || path::Path::new(normalized).is_absolute() {
         bail!("absolute PackedFile patterns are not supported");
     }
