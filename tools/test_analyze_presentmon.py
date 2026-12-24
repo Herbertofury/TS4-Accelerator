@@ -179,6 +179,30 @@ class PresentMonAnalysis(unittest.TestCase):
         candidate['manifest']['capture']['span_tolerance_ms'] = .2
         with self.assertRaisesRegex(ValueError, 'capture protocol'): tool.compare(reference, candidate)
 
+    def test_linked_capture_manifest_and_csv_are_rejected(self):
+        manifest = self.fixture()
+        csv_path = manifest.with_suffix('.csv')
+        manifest_link = self.root / 'linked.json'
+        csv_link = self.root / 'linked.csv'
+        try:
+            manifest_link.symlink_to(manifest)
+            csv_link.symlink_to(csv_path)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f'Symbolic links unavailable in this environment: {error}')
+        before = manifest.read_bytes(), csv_path.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'Not a regular input file'):
+            tool.load_capture(manifest_link)
+        data = json.loads(before[0])
+        data['csv']['path'] = csv_link.name
+        manifest.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, 'Not a regular input file'):
+            tool.load_capture(manifest)
+        self.assertEqual(csv_path.read_bytes(), before[1])
+        self.assertTrue(manifest_link.is_symlink())
+        self.assertTrue(csv_link.is_symlink())
+        manifest.write_bytes(before[0])
+        self.assertEqual(tool.load_capture(manifest)['statistics']['samples'], len(self.rows))
+
     def test_cli_writes_only_new_report_and_preserves_inputs(self):
         reference = self.fixture()
         candidate = self.candidate()
