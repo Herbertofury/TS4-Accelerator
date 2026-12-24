@@ -52,6 +52,13 @@ def reject_constant(value):
     raise ValueError(f'Nonfinite JSON value: {value}')
 
 
+def resolve_input(path):
+    # Reject a linked leaf before resolve() erases the fact that it was a link.
+    path = Path(path)
+    require(not path.is_symlink(), f'Not a regular input file: {path}')
+    return path.resolve()
+
+
 def read_bounded(path, limit):
     require(path.is_file() and not path.is_symlink(), f'Not a regular input file: {path}')
     with path.open('rb') as stream:
@@ -82,7 +89,7 @@ def percentile_type7(sorted_values, probability):
 
 
 def load_capture(manifest_path):
-    manifest_path = Path(manifest_path).resolve()
+    manifest_path = resolve_input(manifest_path)
     manifest_raw = read_bounded(manifest_path, 1024 * 1024)
     manifest = json.loads(manifest_raw.decode('utf-8-sig'), object_pairs_hook=strict_object, parse_constant=reject_constant)
     require(isinstance(manifest, dict) and manifest.get('schema') == SCHEMA, 'Unsupported capture manifest schema')
@@ -130,7 +137,7 @@ def load_capture(manifest_path):
     csv_path = Path(evidence['path'])
     if not csv_path.is_absolute():
         csv_path = manifest_path.parent / csv_path
-    csv_path = csv_path.resolve()
+    csv_path = resolve_input(csv_path)
     raw = read_bounded(csv_path, MAX_CSV_BYTES)
     require(len(raw) == evidence['bytes'] and sha256(raw) == evidence['sha256'], 'Raw CSV seal mismatch (changed/truncated/wrong file)')
     require(raw.endswith(b'\n'), 'CSV lacks a finalized last record newline')
