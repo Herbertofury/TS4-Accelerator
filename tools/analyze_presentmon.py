@@ -12,9 +12,11 @@ import hashlib
 import io
 import json
 import math
+import os
 from pathlib import Path
 import re
 import statistics
+import stat
 import sys
 
 SCHEMA = 'ts4accel-presentmon-capture-v1'
@@ -53,15 +55,30 @@ def reject_constant(value):
 
 
 def resolve_input(path):
-    # Reject a linked leaf before resolve() erases the fact that it was a link.
+    # Keep selected identity across resolution; a linked leaf is not evidence.
     path = Path(path)
-    require(not path.is_symlink(), f'Not a regular input file: {path}')
-    return path.resolve()
+    selected = path.lstat()
+    require(stat.S_ISREG(selected.st_mode) and not path.is_symlink(),
+            f'Not a regular input file: {path}')
+    return path.resolve(), selected
 
 
-def read_bounded(path, limit):
-    require(path.is_file() and not path.is_symlink(), f'Not a regular input file: {path}')
-    with path.open('rb') as stream:
+def read_bounded(path, limit, selected):
+    # Read one regular descriptor. Nonblocking open prevents a POSIX FIFO
+    # replacement from hanging before the descriptor can be examined.
+    require(selected.st_size <= limit, f'Input exceeds {limit} byte limit: {path}')
+
+    def bounded_open(name, flags):
+        return os.open(name, flags | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0))
+
+    with open(path, 'rb', opener=bounded_open) as stream:
+        opened = os.fstat(stream.fileno())
+        require(stat.S_ISREG(opened.st_mode) and os.path.samestat(selected, opened),
+                f'Input changed or is not a regular input file: {path}')
+        current = path.lstat()
+        require(stat.S_ISREG(current.st_mode) and os.path.samestat(selected, current),
+                f'Input changed or is not a regular input file: {path}')
+        require(opened.st_size <= limit, f'Input exceeds {limit} byte limit: {path}')
         raw = stream.read(limit + 1)
     require(len(raw) <= limit, f'Input exceeds {limit} byte limit: {path}')
     return raw
@@ -89,8 +106,8 @@ def percentile_type7(sorted_values, probability):
 
 
 def load_capture(manifest_path):
-    manifest_path = resolve_input(manifest_path)
-    manifest_raw = read_bounded(manifest_path, 1024 * 1024)
+    manifest_path, selected_manifest = resolve_input(manifest_path)
+    manifest_raw = read_bounded(manifest_path, 1024 * 1024, selected_manifest)
     manifest = json.loads(manifest_raw.decode('utf-8-sig'), object_pairs_hook=strict_object, parse_constant=reject_constant)
     require(isinstance(manifest, dict) and manifest.get('schema') == SCHEMA, 'Unsupported capture manifest schema')
     required = {'run_id', 'condition', 'evidence_kind', 'collector', 'metric', 'context', 'capture', 'target', 'csv'}
@@ -137,8 +154,8 @@ def load_capture(manifest_path):
     csv_path = Path(evidence['path'])
     if not csv_path.is_absolute():
         csv_path = manifest_path.parent / csv_path
-    csv_path = resolve_input(csv_path)
-    raw = read_bounded(csv_path, MAX_CSV_BYTES)
+    csv_path, selected_csv = resolve_input(csv_path)
+    raw = read_bounded(csv_path, MAX_CSV_BYTES, selected_csv)
     require(len(raw) == evidence['bytes'] and sha256(raw) == evidence['sha256'], 'Raw CSV seal mismatch (changed/truncated/wrong file)')
     require(raw.endswith(b'\n'), 'CSV lacks a finalized last record newline')
     reader = csv.reader(io.StringIO(raw.decode('utf-8-sig'), newline=''), strict=True)

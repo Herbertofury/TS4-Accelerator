@@ -5,9 +5,11 @@ import copy
 import csv
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -225,6 +227,63 @@ class PresentMonAnalysis(unittest.TestCase):
         self.assertTrue(manifest_link.is_symlink())
         self.assertTrue(csv_link.is_symlink())
         manifest.write_bytes(before[0])
+        self.assertEqual(tool.load_capture(manifest)['statistics']['samples'], len(self.rows))
+
+    def test_manifest_or_csv_replacement_between_selection_and_open_refused(self):
+        for suffix in ('.json', '.csv'):
+            with self.subTest(suffix=suffix):
+                manifest = self.fixture('swap-' + suffix[1:])
+                selected = manifest.with_suffix(suffix).resolve()
+                replacement = selected.with_name(selected.name + '.replacement')
+                original = selected.read_bytes()
+                # Same bytes and length, different selected file identity.
+                replacement.write_bytes(original)
+                saved = selected.with_name(selected.name + '.original')
+                actual_open = os.open
+                swapped = False
+
+                def swap(name, flags):
+                    nonlocal swapped
+                    if Path(name) == selected and not swapped:
+                        selected.rename(saved)
+                        replacement.rename(selected)
+                        swapped = True
+                    return actual_open(name, flags)
+
+                with patch.object(tool.os, 'open', side_effect=swap):
+                    with self.assertRaisesRegex(ValueError, 'Input changed'):
+                        tool.load_capture(manifest)
+                self.assertTrue(swapped)
+                self.assertEqual(saved.read_bytes(), original)
+                self.assertEqual(selected.read_bytes(), original)
+                self.assertEqual(tool.load_capture(manifest)['statistics']['samples'], len(self.rows))
+
+    @unittest.skipUnless(hasattr(os, 'mkfifo') and hasattr(os, 'O_NONBLOCK'), 'POSIX FIFO only')
+    def test_fifo_replacement_refused_without_waiting_for_writer(self):
+        manifest = self.fixture('fifo-swap')
+        selected = manifest.resolve()
+        saved = selected.with_name(selected.name + '.original')
+        original = selected.read_bytes()
+        actual_open = os.open
+        swapped = False
+
+        def swap(name, flags):
+            nonlocal swapped
+            if Path(name) == selected and not swapped:
+                # Assert before creating the FIFO so a broken candidate cannot hang CI.
+                self.assertTrue(flags & os.O_NONBLOCK)
+                selected.rename(saved)
+                os.mkfifo(selected)
+                swapped = True
+            return actual_open(name, flags)
+
+        with patch.object(tool.os, 'open', side_effect=swap):
+            with self.assertRaisesRegex(ValueError, 'not a regular input file'):
+                tool.load_capture(manifest)
+        self.assertTrue(swapped)
+        self.assertEqual(saved.read_bytes(), original)
+        selected.unlink()
+        saved.rename(selected)
         self.assertEqual(tool.load_capture(manifest)['statistics']['samples'], len(self.rows))
 
     def test_cli_writes_only_new_report_and_preserves_inputs(self):
