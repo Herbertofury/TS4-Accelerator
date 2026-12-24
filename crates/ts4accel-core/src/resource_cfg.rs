@@ -204,6 +204,16 @@ fn normalize_pattern(pattern: &str) -> Result<String> {
     if normalized.is_empty() {
         bail!("empty PackedFile pattern");
     }
+    // Path prefix parsing is host-specific, but this config is for the
+    // Windows game. Reject both absolute and drive-relative Windows paths
+    // identically when inspecting a config on Linux or another host.
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        if bytes.get(2) == Some(&b'/') {
+            bail!("absolute PackedFile patterns are not supported");
+        }
+        bail!("PackedFile pattern escapes the Mods root");
+    }
     if normalized.starts_with('/') || path::Path::new(normalized).is_absolute() {
         bail!("absolute PackedFile patterns are not supported");
     }
@@ -238,6 +248,56 @@ mod tests {
     fn rejects_unknown_directive_and_empty_explicit_config() {
         assert!(parse_rules("DirectoryFiles Mods autoupdate").is_err());
         assert!(parse_rules("# comments only\n").unwrap().is_empty());
+    }
+
+    #[test]
+    fn rejects_windows_drive_prefixes_on_every_host() {
+        // This configuration governs The Sims 4 on Windows, even when
+        // source-only/differential qualification runs on a Unix host.
+        for pattern in [
+            "C:/Mods/*.package",
+            r"D:\Mods\*.package",
+            "e:Mods/*.package",
+            "./F:/Mods/*.package",
+            r".\g:Mods\*.package",
+        ] {
+            assert!(
+                parse_rules(&format!("PackedFile {pattern}\n")).is_err(),
+                "Windows drive-prefixed pattern was accepted: {pattern}"
+            );
+            assert!(
+                normalize_pattern(pattern).is_err(),
+                "direct rule validation accepted: {pattern}"
+            );
+        }
+        assert_eq!(
+            normalize_pattern("./Mods/*.package").unwrap(),
+            "Mods/*.package"
+        );
+        assert_eq!(
+            normalize_pattern(r"Mods\Nested\*.package").unwrap(),
+            "Mods/Nested/*.package"
+        );
+        let cfg = ResourceConfig {
+            source: None,
+            rules: parse_rules(
+                "Priority 700\nPackedFile Mods/*.package\nPriority 200\nPackedFile *.package\n",
+            )
+            .unwrap(),
+        };
+        let placement = cfg
+            .placement_for(Path::new("mods/example.package"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(placement.priority, 700);
+        assert_eq!(placement.rule_ordinal, 0);
+        assert_eq!(
+            cfg.placement_for(Path::new("root.package"))
+                .unwrap()
+                .unwrap()
+                .priority,
+            200
+        );
     }
 
     #[test]

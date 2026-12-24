@@ -69,3 +69,15 @@ jobs:
           python3 -m json.tool fixtures/real-world-package-contracts.json > /dev/null
       - name: Compile and run snapshot runtime through the test Win32 shim
         run: bash tools/test_snapshot_runtime_posix.sh
+
+  portable-resource-cfg:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Install pinned Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: 1.100.1
+      - name: Verify Windows Resource.cfg rules on Unix
+        run: cargo test --locked -p ts4accel-core resource_cfg::tests
