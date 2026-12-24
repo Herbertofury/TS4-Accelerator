@@ -144,7 +144,6 @@ def validate_snapshot(path: Path, allow_missing_blake3: bool = False) -> dict[st
     previous_key: Tgi | None = None
     previous_source = 0
     previous_entry = 0
-    resource_keys: list[Tgi] = []
     for index in range(resource_count):
         record = resource_offset + index * resource_size
         key = read_tgi(data, record)
@@ -168,7 +167,6 @@ def validate_snapshot(path: Path, allow_missing_blake3: bool = False) -> dict[st
         previous_key = key
         previous_source = source_index
         previous_entry = source_entry
-        resource_keys.append(key)
 
     next_expected = 0
     previous_chain_key: Tgi | None = None
@@ -185,10 +183,15 @@ def validate_snapshot(path: Path, allow_missing_blake3: bool = False) -> dict[st
         end = first_resource + count
         if end > resource_count:
             raise SnapshotError("chain points outside resource table")
-        if resource_keys[first_resource] != key or resource_keys[end - 1] != key:
+        # Resources were already proven sorted by TGI. Equal keys at both
+        # endpoints imply every key between them is equal, without retaining
+        # a Python object for every resource or slicing a whole conflict chain.
+        first_record = resource_offset + first_resource * resource_size
+        last_record = resource_offset + (end - 1) * resource_size
+        chain_key_bytes = data[record:record + 16]
+        if (data[first_record:first_record + 16] != chain_key_bytes
+                or data[last_record:last_record + 16] != chain_key_bytes):
             raise SnapshotError("chain key does not match its resource range")
-        if any(candidate != key for candidate in resource_keys[first_resource:end]):
-            raise SnapshotError("chain spans multiple TGI values")
         if count > 1:
             conflict_count += 1
         previous_chain_key = key
