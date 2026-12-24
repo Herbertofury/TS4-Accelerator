@@ -66,6 +66,30 @@ class PresentMonAnalysis(unittest.TestCase):
         self.assertNotAlmostEqual(stats['aggregate_present_rate_fps'], sum(1000 / float(r[5]) for r in self.rows) / 4)
         self.assertEqual(result['manifest']['csv']['sha256'], result['raw_csv_sha256'])
 
+    def test_reordered_wide_csv_preserves_exact_statistics_and_identity_checks(self):
+        # The collector may supply unused columns in any order. Resolve named
+        # fields without assuming column positions, and preserve the full span.
+        rows = [['TS4_x64.exe', '42', '0x1234', 'DXGI', str(i * 10),
+                 str(8 + i % 41), 'NA'] for i in range(20001)]
+        metadata = copy.deepcopy(self.metadata)
+        metadata['capture']['expected_cpu_start_span_ms'] = (len(rows) - 1) * 10
+        expected = tool.load_capture(self.fixture('ordered', rows=rows, metadata=metadata))['statistics']
+        order = list(reversed(range(len(self.header))))
+        header = [self.header[i] for i in order] + ['UnusedA', 'UnusedB']
+        reordered = [[r[i] for i in order] + ['arbitrary,x', 'extra'] for r in rows]
+        observed = tool.load_capture(self.fixture('reordered', rows=reordered, metadata=metadata, header=header))['statistics']
+        self.assertEqual(observed, expected)
+        self.assertEqual(observed['samples'], 20001)
+        self.assertEqual(observed['cpu_start_span_ms'], 200000)
+        bad = copy.deepcopy(reordered)
+        bad[-1][header.index('CPUStartTimeInMs')] = bad[-2][header.index('CPUStartTimeInMs')]
+        with self.assertRaisesRegex(ValueError, 'Duplicate/nonmonotonic CPUStartTimeInMs'):
+            tool.load_capture(self.fixture('duplicate-end', rows=bad, metadata=metadata, header=header))
+        bad = copy.deepcopy(reordered)
+        bad[-1][header.index('ProcessID')] = '43'
+        with self.assertRaisesRegex(ValueError, 'Mixed/unexpected process'):
+            tool.load_capture(self.fixture('wrong-process-end', rows=bad, metadata=metadata, header=header))
+
     def test_comparison_preserves_evidence_and_direction(self):
         result = tool.compare(tool.load_capture(self.fixture()), tool.load_capture(self.candidate()))
         self.assertAlmostEqual(result['changes']['p99_ms']['change_percent'], -50)
