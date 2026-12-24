@@ -73,7 +73,7 @@ def u64(data: bytes, offset: int) -> int:
     return struct.unpack_from("<Q", data, offset)[0]
 
 
-def sha256(data: bytes) -> str:
+def sha256(data: bytes | memoryview) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
@@ -81,7 +81,7 @@ def ranges_overlap(a_start: int, a_end: int, b_start: int, b_end: int) -> bool:
     return a_start < b_end and b_start < a_end
 
 
-def decode_zlib_exact(payload: bytes, expected_size: int) -> tuple[str, str]:
+def decode_zlib_exact(payload: bytes | memoryview, expected_size: int) -> tuple[str, str]:
     decoder = zlib.decompressobj()
     output_hash = hashlib.sha256()
     produced = 0
@@ -139,6 +139,9 @@ def decode_zlib_exact(payload: bytes, expected_size: int) -> tuple[str, str]:
 
 def audit_package(path: Path, include_entries: bool = True) -> dict:
     data = path.read_bytes()
+    # The immutable input snapshot is already resident. Slice its view rather
+    # than creating a second allocation for each stored resource or index.
+    data_view = memoryview(data)
     size = len(data)
     if size < HEADER_SIZE:
         raise AuditError("file is smaller than the 96-byte DBPF header")
@@ -248,7 +251,7 @@ def audit_package(path: Path, include_entries: bool = True) -> dict:
         else:
             seen_tgis[key] = ordinal
 
-        payload = data[resource_offset:resource_end]
+        payload = data_view[resource_offset:resource_end]
         stored_digest = sha256(payload)
         decoded_digest = None
         decoded_magic = None
@@ -373,7 +376,7 @@ def audit_package(path: Path, include_entries: bool = True) -> dict:
         "index_offset": index_offset,
         "index_size": index_size,
         "index_flags": flags,
-        "index_sha256": sha256(data[index_offset:index_end]),
+        "index_sha256": sha256(data_view[index_offset:index_end]),
         "reserved_header_u32_48": reserved_48,
         "reserved_header_u32_52": reserved_52,
         "reserved_header_u32_56": reserved_56,
@@ -519,9 +522,11 @@ def write_roundtrip_shard(source_paths: list[Path], output: Path) -> dict:
         "duplicate_tgis": generated["duplicate_tgis"],
     }
 
-def make_self_test_package(path: Path) -> None:
-    raw = b"LRLEV002" + b"A" * 24
-    decoded = b"\xFF\xD8\xFF\xE0" + b"JPEG-test" * 8
+def make_self_test_package(path: Path, *, raw: bytes | None = None, decoded: bytes | None = None) -> None:
+    if raw is None:
+        raw = b"LRLEV002" + b"A" * 24
+    if decoded is None:
+        decoded = b"\xFF\xD8\xFF\xE0" + b"JPEG-test" * 8
     compressed = zlib.compress(decoded)
     resources = [
         (0x2BC04EDF, 0, 1, raw, len(raw), 0x0000, 1),
@@ -573,6 +578,54 @@ def make_self_test_package(path: Path) -> None:
 
 
 def self_test() -> None:
+    # The large synthetic fixture has an immutable snapshot, one sizeable raw
+    # extent and a compressed extent crossing the input/output chunk bounds.
+    # No actual game resources or filesystem package are needed for this case.
+    import random
+    from unittest.mock import patch
+
+    class MemoryPackage:
+        name = "large-synthetic.package"
+
+        def __str__(self):
+            return self.name
+
+        def write_bytes(self, data):
+            self.raw = bytes(data)
+
+        def read_bytes(self):
+            return self.raw
+
+    source = MemoryPackage()
+    raw = b"synthetic resource" * 300000
+    decoded = random.Random(20261224).randbytes(2 * 1024 * 1024 + 57)
+    make_self_test_package(source, raw=raw, decoded=decoded)
+    original_hash = sha256
+    original_decode = decode_zlib_exact
+    observed_raw_view = False
+    observed_zlib_view = False
+
+    def observe_hash(payload):
+        nonlocal observed_raw_view
+        if isinstance(payload, memoryview) and len(payload) == len(raw) and payload.obj is source.raw:
+            observed_raw_view = True
+        return original_hash(payload)
+
+    def observe_decode(payload, expected_size):
+        nonlocal observed_zlib_view
+        observed_zlib_view = isinstance(payload, memoryview) and payload.obj is source.raw
+        return original_decode(payload, expected_size)
+
+    with patch.dict(globals(), {"sha256": observe_hash, "decode_zlib_exact": observe_decode}):
+        large_report = audit_package(source)
+    if not observed_raw_view or not observed_zlib_view:
+        raise AssertionError("stored resources were copied instead of viewed")
+    if (large_report["entries"][0]["stored_sha256"] != original_hash(raw)
+            or large_report["entries"][0]["decoded_sha256"] != original_hash(raw)
+            or large_report["entries"][1]["decoded_sha256"] != original_hash(decoded)
+            or large_report["entries"][1]["decoded_magic_hex"] != decoded[:16].hex().upper()):
+        raise AssertionError("view-based audit changed exact payload evidence")
+
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         valid = root / "valid.package"
