@@ -241,6 +241,56 @@ mod tests {
     }
 
     #[test]
+    fn rejects_windows_drive_prefixes_on_every_host() {
+        // This configuration governs The Sims 4 on Windows, even when
+        // source-only/differential qualification runs on a Unix host.
+        for pattern in [
+            "C:/Mods/*.package",
+            r"D:\Mods\*.package",
+            "e:Mods/*.package",
+            "./F:/Mods/*.package",
+            r".\g:Mods\*.package",
+        ] {
+            assert!(
+                parse_rules(&format!("PackedFile {pattern}\n")).is_err(),
+                "Windows drive-prefixed pattern was accepted: {pattern}"
+            );
+            assert!(
+                normalize_pattern(pattern).is_err(),
+                "direct rule validation accepted: {pattern}"
+            );
+        }
+        assert_eq!(
+            normalize_pattern("./Mods/*.package").unwrap(),
+            "Mods/*.package"
+        );
+        assert_eq!(
+            normalize_pattern(r"Mods\Nested\*.package").unwrap(),
+            "Mods/Nested/*.package"
+        );
+        let cfg = ResourceConfig {
+            source: None,
+            rules: parse_rules(
+                "Priority 700\nPackedFile Mods/*.package\nPriority 200\nPackedFile *.package\n",
+            )
+            .unwrap(),
+        };
+        let placement = cfg
+            .placement_for(Path::new("mods/example.package"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(placement.priority, 700);
+        assert_eq!(placement.rule_ordinal, 0);
+        assert_eq!(
+            cfg.placement_for(Path::new("root.package"))
+                .unwrap()
+                .unwrap()
+                .priority,
+            200
+        );
+    }
+
+    #[test]
     fn rejects_overlapping_rules_for_an_existing_package() -> Result<()> {
         let cfg = ResourceConfig {
             source: None,
